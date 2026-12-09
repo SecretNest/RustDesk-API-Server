@@ -7,69 +7,161 @@
   <link rel="stylesheet" href="/admin/style.css">
 </head>
 <body>
-  <header>
+  <header class="bar">
     <h1>RustDesk API Server</h1>
-    <div id="session" hidden>
+    <div id="session" class="session" hidden>
       <span id="whoami"></span>
       <button id="logout" type="button">Log out</button>
     </div>
   </header>
 
-  <p id="message" role="status" hidden></p>
+  <form id="login-view" class="login" hidden>
+    <h2>Log in</h2>
+    <p class="hint">Use the same user name and password as in the RustDesk client.</p>
+    <label>User name <input id="login-name" autocomplete="username" required></label>
+    <label>Password <input id="login-password" type="password" autocomplete="current-password" required></label>
+    <button type="submit" class="primary">Log in</button>
+    <p id="login-message" class="message error" role="alert" hidden></p>
+  </form>
 
-  <main>
-    <form id="login-view" hidden>
-      <h2>Log in</h2>
-      <label>User name <input id="login-name" autocomplete="username" required></label>
-      <label>Password <input id="login-password" type="password" autocomplete="current-password" required></label>
-      <button type="submit">Log in</button>
-    </form>
+  <div id="app-view" class="app" hidden>
+    <nav id="nav" aria-label="Sections">
+      <a href="#book" data-view="book">Address book</a>
+      <a href="#devices" data-view="devices">My devices</a>
+      <a href="#account" data-view="account">Account</a>
+      <div id="nav-admin" class="nav-group" hidden>
+        <span class="nav-label">Administration</span>
+        <a href="#users" data-view="users">Users</a>
+        <a href="#all-devices" data-view="all-devices">All devices</a>
+      </div>
+    </nav>
 
-    <div id="app-view" hidden>
-      <section id="users-section" hidden>
-        <h2>Users</h2>
-        <div class="scroll"><table>
-          <thead><tr><th>Name</th><th>Role</th><th>Status</th><th>Created</th><th>Actions</th></tr></thead>
-          <tbody id="users"></tbody>
+    <main>
+      <p id="message" class="message" role="status" hidden></p>
+
+      <section id="view-book" class="view" hidden>
+        <div class="view-head">
+          <h2>Address book</h2>
+          <div class="tools">
+            <input id="book-search" type="search" placeholder="Search ID, name, note" aria-label="Search the address book">
+            <button id="book-add" type="button" class="primary">Add device</button>
+          </div>
+        </div>
+        <p class="hint">The same address book as in the RustDesk client. The client shows changes made here after it refreshes.</p>
+        <div class="tagbar">
+          <div id="book-tags" class="chips" role="group" aria-label="Filter by tag"></div>
+          <button id="tag-add" type="button">Add tag</button>
+        </div>
+        <p id="book-empty" class="empty" hidden></p>
+        <div id="book-table" class="scroll"><table>
+          <thead><tr><th>ID</th><th>Name</th><th>Platform</th><th>Tags</th><th>Note</th><th class="actions">Actions</th></tr></thead>
+          <tbody id="book-peers"></tbody>
         </table></div>
-        <form id="create-user" class="inline">
-          <h3>Add user</h3>
-          <label>User name <input id="new-name" autocomplete="off" required></label>
-          <label>Password <input id="new-password" type="password" autocomplete="new-password" required minlength="8"></label>
-          <label class="check"><input id="new-admin" type="checkbox"> Administrator</label>
-          <button type="submit">Add user</button>
-        </form>
+        <p id="book-count" class="hint"></p>
       </section>
 
-      <section id="devices-section" hidden>
-        <h2>All devices</h2>
-        <div class="scroll"><table>
-          <thead><tr><th>ID</th><th>Host name</th><th>OS user</th><th>OS</th><th>Version</th><th>Account</th><th>Last seen</th><th>Notice</th><th>Actions</th></tr></thead>
-          <tbody id="devices"></tbody>
-        </table></div>
-      </section>
-
-      <section>
-        <h2>My devices</h2>
+      <section id="view-devices" class="view" hidden>
+        <div class="view-head"><h2>My devices</h2></div>
         <p class="hint">Devices where you are logged in to this account. They also appear in the device list of the RustDesk client.</p>
-        <p id="my-devices-empty" hidden>No devices yet. Log in to this account in the RustDesk client on a device to add it.</p>
-        <div class="scroll" id="my-devices-table"><table>
-          <thead><tr><th>ID</th><th>Host name</th><th>OS user</th><th>OS</th><th>Version</th><th>Last seen</th><th>Actions</th></tr></thead>
+        <p id="my-devices-empty" class="empty" hidden>No devices yet. Log in to this account in the RustDesk client on a device to add it.</p>
+        <div id="my-devices-table" class="scroll"><table>
+          <thead><tr><th>ID</th><th>Host name</th><th>OS user</th><th>OS</th><th>Version</th><th>Last seen</th><th class="actions">Actions</th></tr></thead>
           <tbody id="my-devices"></tbody>
         </table></div>
       </section>
 
-      <section>
-        <h2>Change my password</h2>
-        <form id="self-password" class="inline">
+      <section id="view-account" class="view" hidden>
+        <div class="view-head"><h2>Account</h2></div>
+        <form id="self-password" class="stack">
+          <h3>Change password</h3>
+          <p class="hint">Changing the password logs this account out everywhere, including RustDesk clients.</p>
           <label>Current password <input id="old-password" type="password" autocomplete="current-password" required></label>
           <label>New password <input id="new-self-password" type="password" autocomplete="new-password" required minlength="8"></label>
-          <button type="submit">Change password</button>
+          <button type="submit" class="primary">Change password</button>
         </form>
       </section>
-    </div>
-  </main>
+
+      <section id="view-users" class="view" hidden>
+        <div class="view-head">
+          <h2>Users</h2>
+          <div class="tools"><button id="user-add" type="button" class="primary">Add user</button></div>
+        </div>
+        <div class="scroll"><table>
+          <thead><tr><th>Name</th><th>Role</th><th>Status</th><th>Created</th><th class="actions">Actions</th></tr></thead>
+          <tbody id="users"></tbody>
+        </table></div>
+      </section>
+
+      <section id="view-all-devices" class="view" hidden>
+        <div class="view-head"><h2>All devices</h2></div>
+        <p class="hint">Every device that reports to this server, including those nobody has logged in on.</p>
+        <p id="devices-empty" class="empty" hidden>No device has reported to this server yet. Set this server as the API server in a RustDesk client.</p>
+        <div id="devices-table" class="scroll"><table>
+          <thead><tr><th>ID</th><th>Host name</th><th>OS user</th><th>OS</th><th>Version</th><th>Account</th><th>Last seen</th><th>Notice</th><th class="actions">Actions</th></tr></thead>
+          <tbody id="devices"></tbody>
+        </table></div>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="peer-dialog">
+    <form id="peer-form" class="stack">
+      <h3 id="peer-title"></h3>
+      <label>RustDesk ID <input id="peer-id" required maxlength="128" autocomplete="off" inputmode="text"></label>
+      <label>Name <input id="peer-alias" maxlength="200" autocomplete="off"></label>
+      <fieldset id="peer-tags-field">
+        <legend>Tags</legend>
+        <div id="peer-tags" class="checks"></div>
+      </fieldset>
+      <label>Note <textarea id="peer-note" rows="3" maxlength="2000"></textarea></label>
+      <p id="peer-error" class="message error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" data-close>Cancel</button>
+        <button type="submit" class="primary" id="peer-save"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="tag-dialog">
+    <form id="tag-form" class="stack">
+      <h3 id="tag-title"></h3>
+      <label>Name <input id="tag-name" required maxlength="100" autocomplete="off"></label>
+      <label>Color <input id="tag-color" type="color"></label>
+      <p id="tag-error" class="message error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" id="tag-delete" class="danger push-left">Delete tag</button>
+        <button type="button" data-close>Cancel</button>
+        <button type="submit" class="primary" id="tag-save"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="user-dialog">
+    <form id="user-form" class="stack">
+      <h3 id="user-title"></h3>
+      <label id="user-name-field">User name <input id="user-name" autocomplete="off" maxlength="64"></label>
+      <label>Password <input id="user-password" type="password" autocomplete="new-password" required minlength="8"></label>
+      <label id="user-admin-field" class="check"><input id="user-admin" type="checkbox"> Administrator</label>
+      <p id="user-error" class="message error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" data-close>Cancel</button>
+        <button type="submit" class="primary" id="user-save"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="confirm-dialog">
+    <form method="dialog" class="stack">
+      <h3 id="confirm-title"></h3>
+      <p id="confirm-text"></p>
+      <div class="dialog-actions">
+        <button value="cancel">Cancel</button>
+        <button value="ok" id="confirm-ok"></button>
+      </div>
+    </form>
+  </dialog>
 
   <script src="/admin/app.js"></script>
+  <script src="/admin/book.js"></script>
 </body>
 </html>

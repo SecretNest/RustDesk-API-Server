@@ -10,7 +10,7 @@ An unofficial, open-source API server for self-hosted [RustDesk](https://github.
 - **Personal address book**: devices, tags, aliases, and notes, synced across every client you log in to.
 - **My devices**: every device logged in to your account appears in the client's device list, ready to connect.
 - **Multiple users**, each with a private address book and device list.
-- **A small admin page** for managing users and devices.
+- **A web page** where every user manages their address book and devices, and administrators manage users.
 - One Docker image (amd64 and arm64), one SQLite file, no other services.
 
 Not included: OIDC / single sign-on, two-factor login, shared address books, device groups, strategies, audit logs, session recording uploads, and a web client. The client's calls for those features get a harmless empty answer.
@@ -113,7 +113,13 @@ If you drop all capabilities from the container, keep `CHOWN`, `SETUID`, and `SE
 
 ## Administration
 
-The admin page at `/admin` lets administrators add users, set passwords, disable or delete users, and see, unbind, or delete devices. The device table also shows when a login could not claim a device. Every user can log in there to see the devices on their own account, remove one from the account, and change their own password. Changing a password or disabling a user signs them out everywhere.
+The web page at `/admin` is for every user, not only administrators. Log in with the same user name and password as in the RustDesk client to:
+
+- see and manage your address book: add a device by its RustDesk ID, edit its name, tags, and note, delete entries, and add, rename, recolor, or delete tags. It is the same address book the client uses, so the client shows the changes after it refreshes;
+- see the devices on your account and remove one from it;
+- change your password.
+
+Administrators also get two more sections: **Users** (add users, set passwords, disable or delete users) and **All devices** (see, unbind, or delete any device; the table also shows when a login could not claim a device). Changing a password or disabling a user signs them out everywhere.
 
 ## How devices are listed
 

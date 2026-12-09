@@ -11,7 +11,7 @@ import (
 	"github.com/SecretNest/RustDesk-API-Server/internal/store"
 )
 
-//go:embed web/index.html web/app.js web/style.css
+//go:embed web/index.html web/app.js web/book.js web/style.css
 var web embed.FS
 
 var userNamePattern = regexp.MustCompile(`^[A-Za-z0-9._@-]{1,64}$`)
@@ -36,6 +36,7 @@ func (s *Server) adminRoutes() {
 	})
 	s.mux.HandleFunc("GET /admin", asset("web/index.html", "text/html; charset=utf-8"))
 	s.mux.HandleFunc("GET /admin/app.js", asset("web/app.js", "text/javascript; charset=utf-8"))
+	s.mux.HandleFunc("GET /admin/book.js", asset("web/book.js", "text/javascript; charset=utf-8"))
 	s.mux.HandleFunc("GET /admin/style.css", asset("web/style.css", "text/css; charset=utf-8"))
 }
 
