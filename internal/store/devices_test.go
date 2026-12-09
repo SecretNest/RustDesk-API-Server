@@ -34,15 +34,11 @@ func TestSysinfoAndTouch(t *testing.T) {
 
 func TestUUIDMismatchIsRejected(t *testing.T) {
 	s := newStore(t)
-	a := mustUser(t, s, "alice", false)
 	if err := s.UpsertSysinfo(ctx, Sysinfo{ID: "100", UUID: "real", Hostname: "pc", InfoJSON: "{}"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.UpsertSysinfo(ctx, Sysinfo{ID: "100", UUID: "fake", Hostname: "evil", InfoJSON: "{}"}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("sysinfo with wrong uuid: err = %v, want ErrConflict", err)
-	}
-	if err := s.BindDevice(ctx, "100", "fake", a.ID, "evil", "linux"); !errors.Is(err, ErrConflict) {
-		t.Fatalf("bind with wrong uuid: err = %v, want ErrConflict", err)
 	}
 	// A wrong uuid must still report the ID as known, so the impostor is not asked for sysinfo.
 	known, err := s.TouchDevice(ctx, "100", "fake")
@@ -131,5 +127,69 @@ func TestUnbindDeleteAndUserDeletion(t *testing.T) {
 		if d.UserID != nil {
 			t.Fatalf("device %s still bound after its user was deleted", d.ID)
 		}
+	}
+}
+
+// Sysinfo is unauthenticated, so anyone can register an ID first. A login proves more
+// than a sysinfo upload does, so it must be able to reclaim an ID nobody owns.
+func TestLoginReclaimsSquattedID(t *testing.T) {
+	s := newStore(t)
+	a := mustUser(t, s, "alice", false)
+	if err := s.UpsertSysinfo(ctx, Sysinfo{ID: "100", UUID: "squatter", Hostname: "evil", Username: "mallory", OS: "x", CPU: "c", Memory: "m", Version: "v", InfoJSON: `{"a":1}`}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.BindDevice(ctx, "100", "real", a.ID, "alice-pc", "linux"); err != nil {
+		t.Fatalf("login from the real device could not reclaim its ID: %v", err)
+	}
+	devs, total, err := s.ListUserDevices(ctx, a.ID, 0, 10)
+	if err != nil || total != 1 {
+		t.Fatalf("ListUserDevices = %+v, %d, %v", devs, total, err)
+	}
+	d := devs[0]
+	if d.UUID != "real" || d.Hostname != "alice-pc" || d.OS != "linux" || d.Username != "" || d.CPU != "" || d.Memory != "" || d.Version != "" {
+		t.Fatalf("the squatter's details survived the takeover: %+v", d)
+	}
+	// From now on the real device reports, and the squatter is the one rejected.
+	if err := s.UpsertSysinfo(ctx, Sysinfo{ID: "100", UUID: "real", Hostname: "alice-pc", InfoJSON: "{}"}); err != nil {
+		t.Fatalf("real device sysinfo after takeover: %v", err)
+	}
+	if err := s.UpsertSysinfo(ctx, Sysinfo{ID: "100", UUID: "squatter", Hostname: "evil", InfoJSON: "{}"}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("squatter sysinfo after takeover: err = %v, want ErrConflict", err)
+	}
+}
+
+// The same user logging in again after a reinstall (new uuid, same ID) keeps the device.
+func TestOwnerReclaimsAfterReinstall(t *testing.T) {
+	s := newStore(t)
+	a := mustUser(t, s, "alice", false)
+	if err := s.BindDevice(ctx, "100", "old", a.ID, "pc", "linux"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.BindDevice(ctx, "100", "new", a.ID, "pc2", "linux"); err != nil {
+		t.Fatalf("owner could not rebind after reinstall: %v", err)
+	}
+	devs, _, _ := s.ListUserDevices(ctx, a.ID, 0, 10)
+	if len(devs) != 1 || devs[0].UUID != "new" || devs[0].Hostname != "pc2" {
+		t.Fatalf("devices = %+v", devs)
+	}
+}
+
+// A device that belongs to one user cannot be taken by another user who merely claims its ID.
+func TestBoundDeviceCannotBeTakenByAnotherUser(t *testing.T) {
+	s := newStore(t)
+	a := mustUser(t, s, "alice", false)
+	b := mustUser(t, s, "bob", false)
+	if err := s.BindDevice(ctx, "100", "real", a.ID, "alice-pc", "linux"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.BindDevice(ctx, "100", "fake", b.ID, "evil", "linux"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("bind by another user with a different uuid: err = %v, want ErrConflict", err)
+	}
+	devs, total, _ := s.ListUserDevices(ctx, a.ID, 0, 10)
+	if total != 1 || devs[0].UUID != "real" || devs[0].Hostname != "alice-pc" {
+		t.Fatalf("alice's device was modified: %+v", devs)
+	}
+	if _, total, _ := s.ListUserDevices(ctx, b.ID, 0, 10); total != 0 {
+		t.Fatalf("bob gained %d devices", total)
 	}
 }

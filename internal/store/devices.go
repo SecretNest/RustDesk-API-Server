@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 )
 
 // Sysinfo is what a device reports about itself.
@@ -55,8 +56,10 @@ func conflictIfUnchanged(res sql.Result, err error) error {
 	return nil
 }
 
-// UpsertSysinfo records a device's self-reported details. A device that is already
+// UpsertSysinfo records a device's self-reported details. It is unauthenticated, so it
+// can never change which installation an ID belongs to: a device that is already
 // registered under a different uuid is left untouched and ErrConflict is returned.
+// Only BindDevice, which follows a login, can move an ID to a new uuid.
 func (s *Store) UpsertSysinfo(ctx context.Context, in Sysinfo) error {
 	now := s.now()
 	return conflictIfUnchanged(s.db.ExecContext(ctx,
@@ -90,15 +93,36 @@ func (s *Store) TouchDevice(ctx context.Context, id, uuid string) (known bool, e
 	return err == nil, err
 }
 
-// BindDevice assigns a device to a user, creating it from hostname and os when it has
-// not reported sysinfo yet. It returns ErrConflict when the uuid does not match.
+// BindDevice assigns a device to a user after that user has authenticated from it,
+// creating the record from hostname and os when the device has not reported sysinfo yet.
+//
+// Registration through sysinfo is unauthenticated, so whoever reports an ID first holds
+// its record. A login is stronger evidence than that, so a bind with a different uuid
+// takes the record over when nobody owns it or when the same user owns it (a reinstall).
+// The details reported under the old uuid are discarded. A record owned by another user
+// is left untouched and ErrConflict is returned.
 func (s *Store) BindDevice(ctx context.Context, id, uuid string, userID int64, hostname, os string) error {
 	now := s.now()
+	const keep = `CASE WHEN devices.uuid = excluded.uuid THEN devices.%[1]s ELSE %[2]s END`
+	col := func(name, replacement string) string {
+		return name + " = " + fmt.Sprintf(keep, name, replacement)
+	}
 	return conflictIfUnchanged(s.db.ExecContext(ctx,
 		`INSERT INTO devices (id, uuid, user_id, hostname, os, last_online_at, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)
-		 ON CONFLICT(id) DO UPDATE SET user_id = excluded.user_id
-		 WHERE devices.uuid = excluded.uuid`,
+		 ON CONFLICT(id) DO UPDATE SET
+		   user_id = excluded.user_id,
+		   `+col("hostname", "excluded.hostname")+`,
+		   `+col("os", "excluded.os")+`,
+		   `+col("username", "''")+`,
+		   `+col("cpu", "''")+`,
+		   `+col("memory", "''")+`,
+		   `+col("version", "''")+`,
+		   `+col("info_json", "'{}'")+`,
+		   uuid = excluded.uuid
+		 WHERE devices.uuid = excluded.uuid
+		    OR devices.user_id IS NULL
+		    OR devices.user_id = excluded.user_id`,
 		id, uuid, userID, hostname, os, now, now))
 }
 

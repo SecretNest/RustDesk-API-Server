@@ -4918,14 +4918,14 @@ The admin page at `/admin` lets administrators add users, set passwords, disable
 
 Every RustDesk client that has this server as its API server reports its ID and basic system details, without logging in. A device is attached to an account when someone logs in to that account on it, and from then on it appears in that account's device list. Devices nobody has logged in on are visible only to administrators.
 
-A device ID is tied to the first installation that registers it. After reinstalling the operating system on a machine that keeps its old RustDesk ID, delete the old device on the admin page so the machine can register again.
+A device record follows the installation that registered its ID. If a machine keeps its RustDesk ID across an operating system reinstall, log in to the same account on it again and the record follows the new installation. If the ID is attached to a different account, an administrator has to unbind or delete the device on the admin page first.
 
 ## Security notes
 
 - Use HTTPS in front of the server (see above).
 - Five failed logins in a row lock a user name for five minutes.
 - Access tokens do not expire on their own. They are revoked on logout, on password change, and when the user is disabled or deleted.
-- Device registration is unauthenticated by design of the RustDesk protocol. Anyone who can reach the server can register a device record, but cannot attach it to an account without that account's password.
+- Device registration is unauthenticated by design of the RustDesk protocol. Anyone who can reach the server can create device records, including for an ID that is not theirs, but cannot attach one to an account without that account's password. Logging in on the real device reclaims its ID from such a record. Unclaimed records are visible only to administrators, who can delete them.
 
 ## Building from source
 
