@@ -5,6 +5,8 @@
   --danger: #c0392b;
 }
 * { box-sizing: border-box; }
+/* Display rules below (flex forms, tables) must not override the hidden attribute. */
+[hidden] { display: none !important; }
 body {
   margin: 0 auto;
   max-width: 72rem;

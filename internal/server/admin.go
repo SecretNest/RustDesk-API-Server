@@ -242,10 +242,17 @@ func (s *Server) selfPassword(w http.ResponseWriter, r *http.Request, u *store.U
 	if !readJSON(w, r, &req) {
 		return
 	}
+	// Shares the login throttle: a stolen token must not allow unlimited password guesses.
+	if s.throttle.Locked(u.Name) {
+		writeError(w, http.StatusTooManyRequests, "Too many failed attempts, try again later")
+		return
+	}
 	if !auth.CheckPassword(u.PasswordHash, req.OldPassword) {
+		s.throttle.Fail(u.Name)
 		writeError(w, http.StatusBadRequest, "Current password is incorrect")
 		return
 	}
+	s.throttle.Reset(u.Name)
 	if err := auth.ValidatePassword(req.NewPassword); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

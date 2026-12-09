@@ -3861,6 +3861,8 @@ func (s *Server) selfPassword(w http.ResponseWriter, r *http.Request, u *store.U
   --danger: #c0392b;
 }
 * { box-sizing: border-box; }
+/* Display rules below (flex forms, tables) must not override the hidden attribute. */
+[hidden] { display: none !important; }
 body {
   margin: 0 auto;
   max-width: 72rem;
@@ -4855,7 +4857,7 @@ volumes:
 
 Then:
 
-1. Open `http://<server>:21114/admin` and log in as `admin` with the password you set. If you did not set one, a random password is printed once in the container log (`docker logs rustdesk-api-server`).
+1. Open `http://<server>:21114/admin` and log in as `admin` with the password you set. If you did not set one, a random password is printed once in the container log (`docker logs rustdesk-api-server`); change it right after logging in, because logs are often kept and forwarded. Setting `RDAPI_ADMIN_PASSWORD` avoids putting a password in the log at all.
 2. Add a user for each person.
 3. In the RustDesk client, open **Settings → Network → ID/Relay server** and set **API server** to this server's address (see below), then log in from **Settings → Account**.
 
@@ -4923,7 +4925,7 @@ A device record follows the installation that registered its ID. If a machine ke
 ## Security notes
 
 - Use HTTPS in front of the server (see above).
-- Five failed logins in a row lock a user name for five minutes.
+- Five failed logins in a row lock a user name for five minutes. Wrong guesses at the current password on the change-password form count toward the same limit.
 - Access tokens do not expire on their own. They are revoked on logout, on password change, and when the user is disabled or deleted.
 - Device registration is unauthenticated by design of the RustDesk protocol. Anyone who can reach the server can create device records, including for an ID that is not theirs, but cannot attach one to an account without that account's password. Logging in on the real device reclaims its ID from such a record. Unclaimed records are visible only to administrators, who can delete them.
 

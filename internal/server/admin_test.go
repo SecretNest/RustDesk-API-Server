@@ -1,10 +1,13 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/SecretNest/RustDesk-API-Server/internal/auth"
 )
 
 func adminEnv(t *testing.T) (e *env, adminToken, userToken string) {
@@ -221,6 +224,13 @@ func TestAdminPage(t *testing.T) {
 		t.Error("index.html contains inline script, which the Content-Security-Policy blocks")
 	}
 
+	// The page shows and hides its views with the hidden attribute. Author rules such as
+	// "form { display: flex }" override that attribute unless the stylesheet restores it.
+	_, css := e.do("GET", "/admin/style.css", "", nil)
+	if !strings.Contains(string(css), "[hidden] { display: none !important; }") {
+		t.Error("style.css must keep [hidden] elements hidden; the login form stays visible after login otherwise")
+	}
+
 	resp, _ := e.do("GET", "/", "", nil)
 	if resp.StatusCode != 302 || resp.Header.Get("Location") != "/admin" {
 		t.Fatalf("/ must redirect to /admin, got %d %q", resp.StatusCode, resp.Header.Get("Location"))
@@ -228,5 +238,21 @@ func TestAdminPage(t *testing.T) {
 	resp, _ = e.do("GET", "/admin/nope.js", "", nil)
 	if resp.StatusCode != 404 {
 		t.Fatalf("unknown admin asset: %d, want 404", resp.StatusCode)
+	}
+}
+
+// A stolen token must not allow unlimited guesses at the account's password.
+func TestSelfPasswordChangeIsThrottled(t *testing.T) {
+	e, _, user := adminEnv(t)
+	for i := 0; i < 5; i++ {
+		resp, body := e.do("PUT", "/api/self/password", user, map[string]any{"old_password": "wrong-password", "new_password": "newpassword1"})
+		wantError(t, resp, body, 400)
+	}
+	resp, body := e.do("PUT", "/api/self/password", user, map[string]any{"old_password": testPassword, "new_password": "newpassword1"})
+	wantError(t, resp, body, 429)
+	// The password was not changed by the throttled request.
+	u, err := e.st.UserByName(context.Background(), "alice")
+	if err != nil || !auth.CheckPassword(u.PasswordHash, testPassword) {
+		t.Fatalf("password changed while throttled: %v", err)
 	}
 }

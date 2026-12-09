@@ -128,7 +128,7 @@ The legacy `GET/POST /api/ab` (whole-book read/write) is not implemented: the cl
 
 `Device` = `{id, info:{username, os, device_name}, status:1, user:<username>, user_name:<username>, device_group_name:"", note:""}`.
 
-`heartbeat` updates `last_online_at`. `heartbeat` and `sysinfo` are unauthenticated (the client sends no token), so any device that can reach the server can register itself; a device only belongs to a user once that user logs in from it, and unbound devices are visible only on the admin page. An unauthenticated request can never change which installation an ID belongs to: `sysinfo` and `heartbeat` with a `uuid` that does not match the registered one change nothing. Because registration is unauthenticated, whoever reports an ID first holds its record, so a login must be able to reclaim it: when a user logs in from a device whose `uuid` differs from the registered one, the record moves to the new `uuid` if nobody owns it or the same user owns it (for example after an OS reinstall), and the details reported under the old `uuid` are discarded. A record owned by another user is left untouched; an admin must unbind or delete it first.
+`heartbeat` updates `last_online_at`. `heartbeat` and `sysinfo` are unauthenticated (the client sends no token), so any device that can reach the server can register itself; a device only belongs to a user once that user logs in from it, and unbound devices are visible only on the admin page. An unauthenticated request can never change which installation an ID belongs to: `sysinfo` and `heartbeat` with a `uuid` that does not match the registered one change nothing. Because registration is unauthenticated, whoever reports an ID first holds its record, so a login must be able to reclaim it: when a user logs in from a device whose `uuid` differs from the registered one, the record moves to the new `uuid` if nobody owns it or the same user owns it (for example after an OS reinstall), and the details reported under the old `uuid` are discarded. A record owned by another user is left untouched; an admin must unbind or delete it first. The server cannot verify which installation really holds an ID (only hbbs can), so this is a trade-off: any account holder can claim an ID that no account owns yet, which needs a valid account and is undone by an admin, in exchange for unauthenticated callers being unable to lock a device out.
 
 Online status is queried by the client from hbbs; this server is not involved.
 
@@ -163,7 +163,7 @@ One client behavior the README must document: when the API server is set to `htt
 ## 8. Security
 
 - The server speaks plain HTTP only. When exposed to the internet it must sit behind an HTTPS reverse proxy; the README says so prominently.
-- Login throttling: 5 consecutive failures for a username lock it for 5 minutes (in-memory counter). Unknown username and wrong password return the same error message.
+- Login throttling: 5 consecutive failures for a username lock it for 5 minutes (in-memory counter). Unknown username and wrong password return the same error message. Wrong current-password attempts on `PUT /api/self/password` count toward the same limit.
 - Request bodies are capped at 1 MB; read and write timeouts are set.
 - Tokens do not expire; they are revoked on logout, password change, and user disable/delete.
 - The container runs as non-root.
