@@ -17,8 +17,13 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 RUN mkdir /out/data
 
 FROM gcr.io/distroless/static:nonroot AS runtime
+# Starts as root for one purpose: to find out who owns /data and become that user (or
+# the unprivileged user, for a root-owned directory) before opening or serving anything.
+# A host directory mounted at /data therefore works without changing its ownership.
+# With `docker run --user ...` the server simply runs as that user.
+USER 0:0
 COPY --from=build /out/rustdesk-api-server /usr/local/bin/rustdesk-api-server
-# Pre-created and owned by the runtime user so that a fresh named volume is writable.
+# Pre-created and owned by the unprivileged user, so a fresh named volume belongs to it.
 COPY --from=build --chown=nonroot:nonroot /out/data /data
 VOLUME /data
 EXPOSE 21114

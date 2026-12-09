@@ -3,6 +3,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -85,23 +86,30 @@ func ok(w http.ResponseWriter) { w.WriteHeader(http.StatusOK) }
 
 // readJSON decodes the request body into dst. On failure it writes a 400 and returns false.
 func readJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
-	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
-		writeError(w, http.StatusBadRequest, "Invalid request body")
-		return false
-	}
-	return true
+	return decodeBody(w, r, dst, false)
 }
 
 // readOptionalJSON is readJSON for endpoints whose body may be absent.
 func readOptionalJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
-	err := json.NewDecoder(r.Body).Decode(dst)
-	if err != nil && !errors.Is(err, io.EOF) {
-		writeError(w, http.StatusBadRequest, "Invalid request body")
-		return false
+	return decodeBody(w, r, dst, true)
+}
+
+func decodeBody(w http.ResponseWriter, r *http.Request, dst any, optional bool) bool {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	body = bytes.TrimSpace(body)
+	switch {
+	case err != nil:
+	case len(body) == 0:
+		if optional {
+			return true
+		}
+	case bytes.Equal(body, []byte("null")):
+		// null decodes into anything without error; no endpoint accepts it.
+	case json.Unmarshal(body, dst) == nil:
+		return true
 	}
-	return true
+	writeError(w, http.StatusBadRequest, "Invalid request body")
+	return false
 }
 
 // fail logs an unexpected error and hides its details from the caller.

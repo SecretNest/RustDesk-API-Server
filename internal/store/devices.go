@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 )
 
@@ -14,15 +15,19 @@ type Sysinfo struct {
 }
 
 // Device is a registered RustDesk installation. UserID is nil while unbound.
+// RefusedUser and RefusedAt describe the last login that could not claim the device
+// because another account owns its ID; they are empty when there was none.
 type Device struct {
 	ID, UUID                                     string
 	UserID                                       *int64
 	UserName                                     string
 	Hostname, Username, OS, CPU, Memory, Version string
 	LastOnlineAt, CreatedAt                      int64
+	RefusedUser                                  string
+	RefusedAt                                    int64
 }
 
-const deviceCols = `d.id, d.uuid, d.user_id, COALESCE(u.name, ''), d.hostname, d.username, d.os, d.cpu, d.memory, d.version, d.last_online_at, d.created_at`
+const deviceCols = `d.id, d.uuid, d.user_id, COALESCE(u.name, ''), d.hostname, d.username, d.os, d.cpu, d.memory, d.version, d.last_online_at, d.created_at, d.refused_user, d.refused_at`
 
 func scanDevices(rows *sql.Rows) ([]Device, error) {
 	defer rows.Close()
@@ -30,7 +35,7 @@ func scanDevices(rows *sql.Rows) ([]Device, error) {
 	for rows.Next() {
 		var d Device
 		var uid sql.NullInt64
-		if err := rows.Scan(&d.ID, &d.UUID, &uid, &d.UserName, &d.Hostname, &d.Username, &d.OS, &d.CPU, &d.Memory, &d.Version, &d.LastOnlineAt, &d.CreatedAt); err != nil {
+		if err := rows.Scan(&d.ID, &d.UUID, &uid, &d.UserName, &d.Hostname, &d.Username, &d.OS, &d.CPU, &d.Memory, &d.Version, &d.LastOnlineAt, &d.CreatedAt, &d.RefusedUser, &d.RefusedAt); err != nil {
 			return nil, err
 		}
 		if uid.Valid {
@@ -100,18 +105,20 @@ func (s *Store) TouchDevice(ctx context.Context, id, uuid string) (known bool, e
 // its record. A login is stronger evidence than that, so a bind with a different uuid
 // takes the record over when nobody owns it or when the same user owns it (a reinstall).
 // The details reported under the old uuid are discarded. A record owned by another user
-// is left untouched and ErrConflict is returned.
+// is left untouched apart from a note of the refusal, and ErrConflict is returned.
 func (s *Store) BindDevice(ctx context.Context, id, uuid string, userID int64, hostname, os string) error {
 	now := s.now()
 	const keep = `CASE WHEN devices.uuid = excluded.uuid THEN devices.%[1]s ELSE %[2]s END`
 	col := func(name, replacement string) string {
 		return name + " = " + fmt.Sprintf(keep, name, replacement)
 	}
-	return conflictIfUnchanged(s.db.ExecContext(ctx,
+	err := conflictIfUnchanged(s.db.ExecContext(ctx,
 		`INSERT INTO devices (id, uuid, user_id, hostname, os, last_online_at, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET
 		   user_id = excluded.user_id,
+		   refused_user = '',
+		   refused_at = 0,
 		   `+col("hostname", "excluded.hostname")+`,
 		   `+col("os", "excluded.os")+`,
 		   `+col("username", "''")+`,
@@ -124,6 +131,15 @@ func (s *Store) BindDevice(ctx context.Context, id, uuid string, userID int64, h
 		    OR devices.user_id IS NULL
 		    OR devices.user_id = excluded.user_id`,
 		id, uuid, userID, hostname, os, now, now))
+	if errors.Is(err, ErrConflict) {
+		// The user gets no message about this, so leave one for the administrator.
+		if _, noteErr := s.db.ExecContext(ctx,
+			`UPDATE devices SET refused_at = ?, refused_user = COALESCE((SELECT name FROM users WHERE id = ?), '')
+			 WHERE id = ?`, now, userID, id); noteErr != nil {
+			return noteErr
+		}
+	}
+	return err
 }
 
 // ListUserDevices returns one page of a user's devices ordered by ID, and the total count.
@@ -157,7 +173,7 @@ func (s *Store) DeleteDevice(ctx context.Context, id string) error {
 	return affected(s.db.ExecContext(ctx, `DELETE FROM devices WHERE id = ?`, id))
 }
 
-// UnbindDevice detaches a device from its user.
+// UnbindDevice detaches a device from its user and clears any note of a refused login.
 func (s *Store) UnbindDevice(ctx context.Context, id string) error {
-	return affected(s.db.ExecContext(ctx, `UPDATE devices SET user_id = NULL WHERE id = ?`, id))
+	return affected(s.db.ExecContext(ctx, `UPDATE devices SET user_id = NULL, refused_user = '', refused_at = 0 WHERE id = ?`, id))
 }

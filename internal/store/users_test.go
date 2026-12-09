@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 var ctx = context.Background()
@@ -147,5 +148,93 @@ func TestEnableKeepsTokens(t *testing.T) {
 	}
 	if _, err := s.UserByTokenHash(ctx, "th"); err != nil {
 		t.Fatalf("token revoked by enabling: %v", err)
+	}
+}
+
+func TestLoginReplacesTheSameDevicesToken(t *testing.T) {
+	s := newStore(t)
+	a := mustUser(t, s, "alice", false)
+	b := mustUser(t, s, "bob", false)
+	insert := func(hash string, uid int64, id, uuid string) {
+		t.Helper()
+		if err := s.InsertToken(ctx, hash, uid, id, uuid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alive := func(hash string) bool {
+		_, err := s.UserByTokenHash(ctx, hash)
+		return err == nil
+	}
+	insert("old", a.ID, "100", "u100")
+	insert("other-device", a.ID, "200", "u200")
+	insert("bob-same-device", b.ID, "100", "u100")
+	insert("browser-1", a.ID, "", "")
+	insert("browser-2", a.ID, "", "")
+	insert("new", a.ID, "100", "u100")
+
+	if alive("old") {
+		t.Error("a second login from the same device left the first token valid")
+	}
+	for _, hash := range []string{"new", "other-device", "bob-same-device", "browser-1", "browser-2"} {
+		if !alive(hash) {
+			t.Errorf("token %q was revoked by an unrelated login", hash)
+		}
+	}
+}
+
+func TestIdleTokensExpire(t *testing.T) {
+	s := newStore(t)
+	now := time.Unix(1_800_000_000, 0)
+	s.clock = func() time.Time { return now }
+	a := mustUser(t, s, "alice", false)
+	for _, hash := range []string{"idle", "used"} {
+		if err := s.InsertToken(ctx, hash, a.ID, "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now = now.Add(100 * 24 * time.Hour)
+	if _, err := s.UserByTokenHash(ctx, "used"); err != nil {
+		t.Fatalf("token rejected after 100 days: %v", err)
+	}
+	now = now.Add(100 * 24 * time.Hour) // "idle" unused for 200 days, "used" for 100
+	if _, err := s.UserByTokenHash(ctx, "idle"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("token unused for 200 days: err = %v, want ErrNotFound", err)
+	}
+	if _, err := s.UserByTokenHash(ctx, "used"); err != nil {
+		t.Fatalf("token used 100 days ago was rejected: %v", err)
+	}
+	// Expired rows are removed, not just ignored.
+	if err := s.InsertToken(ctx, "fresh", a.ID, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM tokens`).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("%d token rows remain, want 2 (used, fresh): %v", n, err)
+	}
+}
+
+// A database created by version 0.1.0 must open and keep its data.
+func TestUpgradeFromFirstSchema(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	all := migrations
+	migrations = all[:1]
+	s, err := Open(path)
+	migrations = all
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO devices (id, uuid, hostname, last_online_at, created_at) VALUES ('100', 'u', 'pc', 1, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	s, err = Open(path)
+	if err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	defer s.Close()
+	devs, err := s.ListDevices(ctx)
+	if err != nil || len(devs) != 1 || devs[0].Hostname != "pc" || devs[0].RefusedUser != "" || devs[0].RefusedAt != 0 {
+		t.Fatalf("after upgrade: %+v, %v", devs, err)
 	}
 }

@@ -193,3 +193,32 @@ func TestBoundDeviceCannotBeTakenByAnotherUser(t *testing.T) {
 		t.Fatalf("bob gained %d devices", total)
 	}
 }
+
+// When a login cannot claim a device because another account owns its ID, the user gets
+// no message. The refusal is recorded on the device so an administrator can see it.
+func TestRefusedBindIsRecorded(t *testing.T) {
+	s := newStore(t)
+	a := mustUser(t, s, "alice", false)
+	b := mustUser(t, s, "bob", false)
+	if err := s.BindDevice(ctx, "100", "real", a.ID, "pc", "linux"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.BindDevice(ctx, "100", "other", b.ID, "x", "linux"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("err = %v, want ErrConflict", err)
+	}
+	devs, _ := s.ListDevices(ctx)
+	if devs[0].RefusedUser != "bob" || devs[0].RefusedAt == 0 {
+		t.Fatalf("refusal not recorded: %+v", devs[0])
+	}
+	if devs[0].UserName != "alice" || devs[0].UUID != "real" {
+		t.Fatalf("the device itself changed: %+v", devs[0])
+	}
+	// Unbinding is how an administrator resolves it, so it clears the notice.
+	if err := s.UnbindDevice(ctx, "100"); err != nil {
+		t.Fatal(err)
+	}
+	devs, _ = s.ListDevices(ctx)
+	if devs[0].RefusedUser != "" || devs[0].RefusedAt != 0 {
+		t.Fatalf("notice survived unbind: %+v", devs[0])
+	}
+}

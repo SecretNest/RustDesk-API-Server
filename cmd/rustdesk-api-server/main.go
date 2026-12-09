@@ -42,6 +42,14 @@ func run(cfg config.Config, log *slog.Logger) error {
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return fmt.Errorf("data directory: %w", err)
 	}
+	// The image starts as root only so that it can adopt whatever owns the data
+	// directory. Nothing below this line runs as root.
+	if err := dropPrivileges(cfg.DataDir, log); err != nil {
+		return fmt.Errorf("drop root privileges: %w (when started as root the container needs the CHOWN, SETUID, and SETGID capabilities; alternatively start it with --user <uid>:<gid>)", err)
+	}
+	if err := checkWritable(cfg.DataDir); err != nil {
+		return err
+	}
 	st, err := store.Open(filepath.Join(cfg.DataDir, "rustdesk-api-server.db"))
 	if err != nil {
 		return err
@@ -83,15 +91,15 @@ func run(cfg config.Config, log *slog.Logger) error {
 	return nil
 }
 
-// healthcheck asks the local server for a cheap endpoint; the exit code is the result.
+// healthcheck asks the running server for a cheap endpoint; the exit code is the result.
 // The runtime image has no shell or curl, so the binary checks itself.
 func healthcheck(listen string) int {
-	_, port, err := net.SplitHostPort(listen)
+	url, err := healthURL(listen)
 	if err != nil {
 		return 1
 	}
 	client := &http.Client{Timeout: 3 * time.Second}
-	resp, err := client.Get("http://127.0.0.1:" + port + "/api/login-options")
+	resp, err := client.Get(url)
 	if err != nil {
 		return 1
 	}
@@ -100,4 +108,21 @@ func healthcheck(listen string) int {
 		return 1
 	}
 	return 0
+}
+
+// healthURL returns the URL to probe for a server listening on listen. A wildcard
+// address is reached through loopback; a specific address is probed as given, since a
+// server bound to one address does not answer on another.
+func healthURL(listen string) (string, error) {
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return "", err
+	}
+	switch host {
+	case "", "0.0.0.0":
+		host = "127.0.0.1"
+	case "::":
+		host = "::1"
+	}
+	return "http://" + net.JoinHostPort(host, port) + "/api/login-options", nil
 }

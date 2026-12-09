@@ -54,16 +54,52 @@ func (s *Store) HasPeer(ctx context.Context, userID int64, id string) (bool, err
 	return err == nil, err
 }
 
-// PutPeer adds a peer, replacing any existing peer with the same ID.
-func (s *Store) PutPeer(ctx context.Context, userID int64, id string, data map[string]any) error {
-	buf, err := json.Marshal(data)
-	if err != nil {
+// AddPeer adds a peer. When the peer is already in the book, the two are merged: a
+// value in data replaces the stored one unless it is empty (null, "", or an empty list),
+// so a client working from an out-of-date list cannot wipe an alias, tags, or a note
+// that another client set. Use UpdatePeer to clear a field on purpose.
+func (s *Store) AddPeer(ctx context.Context, userID int64, id string, data map[string]any) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		merged := map[string]any{}
+		var raw string
+		err := tx.QueryRowContext(ctx, `SELECT data_json FROM ab_peers WHERE user_id = ? AND id = ?`, userID, id).Scan(&raw)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
+			return err
+		default:
+			if err := json.Unmarshal([]byte(raw), &merged); err != nil {
+				return err
+			}
+		}
+		for k, v := range data {
+			if _, stored := merged[k]; stored && isEmptyValue(v) {
+				continue
+			}
+			merged[k] = v
+		}
+		merged["id"] = id
+		buf, err := json.Marshal(merged)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx,
+			`INSERT INTO ab_peers (user_id, id, data_json) VALUES (?, ?, ?)
+			 ON CONFLICT(user_id, id) DO UPDATE SET data_json = excluded.data_json`, userID, id, string(buf))
 		return err
+	})
+}
+
+func isEmptyValue(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return true
+	case string:
+		return x == ""
+	case []any:
+		return len(x) == 0
 	}
-	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO ab_peers (user_id, id, data_json) VALUES (?, ?, ?)
-		 ON CONFLICT(user_id, id) DO UPDATE SET data_json = excluded.data_json`, userID, id, string(buf))
-	return err
+	return false
 }
 
 // UpdatePeer overwrites the fields named in patch and leaves the others alone.

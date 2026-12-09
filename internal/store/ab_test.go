@@ -34,7 +34,7 @@ func TestPeersCRUD(t *testing.T) {
 
 	put := func(uid int64, id string, data map[string]any) {
 		t.Helper()
-		if err := s.PutPeer(ctx, uid, id, data); err != nil {
+		if err := s.AddPeer(ctx, uid, id, data); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -115,10 +115,10 @@ func TestTags(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := s.PutPeer(ctx, a.ID, "1", map[string]any{"id": "1", "tags": []any{"work", "old"}}); err != nil {
+	if err := s.AddPeer(ctx, a.ID, "1", map[string]any{"id": "1", "tags": []any{"work", "old"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.PutPeer(ctx, a.ID, "2", map[string]any{"id": "2"}); err != nil {
+	if err := s.AddPeer(ctx, a.ID, "2", map[string]any{"id": "2"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -150,5 +150,38 @@ func TestTags(t *testing.T) {
 	peers := peerMaps(t, raws)
 	if got := tagsOf(peers[0]); !reflect.DeepEqual(got, []string{"office"}) {
 		t.Fatalf("peer 1 tags = %v, want [office]", got)
+	}
+}
+
+// A client whose list is out of date may add a peer that another client already added
+// and described. The details already there must survive the empty fields it sends.
+func TestAddPeerKeepsExistingDetails(t *testing.T) {
+	s := newStore(t)
+	a := mustUser(t, s, "alice", false)
+	first := map[string]any{"id": "1", "alias": "Office", "tags": []any{"work"}, "note": "n", "hash": "h", "hostname": "old"}
+	if err := s.AddPeer(ctx, a.ID, "1", first); err != nil {
+		t.Fatal(err)
+	}
+	stale := map[string]any{"id": "1", "alias": "", "tags": []any{}, "note": "", "hash": nil, "hostname": "new", "platform": "Linux"}
+	if err := s.AddPeer(ctx, a.ID, "1", stale); err != nil {
+		t.Fatal(err)
+	}
+	raws, total, _ := s.ListPeers(ctx, a.ID, 0, 10)
+	p := peerMaps(t, raws)[0]
+	if total != 1 || p["alias"] != "Office" || p["note"] != "n" || p["hash"] != "h" || !reflect.DeepEqual(tagsOf(p), []string{"work"}) {
+		t.Fatalf("existing details were wiped: %v", p)
+	}
+	if p["hostname"] != "new" || p["platform"] != "Linux" {
+		t.Fatalf("new values were not applied: %v", p)
+	}
+	if stale["alias"] != "" {
+		t.Fatal("AddPeer modified the caller's map")
+	}
+	if err := s.AddPeer(ctx, a.ID, "1", map[string]any{"id": "1", "alias": "Renamed"}); err != nil {
+		t.Fatal(err)
+	}
+	raws, _, _ = s.ListPeers(ctx, a.ID, 0, 10)
+	if p := peerMaps(t, raws)[0]; p["alias"] != "Renamed" || p["note"] != "n" {
+		t.Fatalf("a non-empty value must replace the old one: %v", p)
 	}
 }

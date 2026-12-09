@@ -136,20 +136,39 @@ func (s *Store) DeleteUser(ctx context.Context, id int64) error {
 	return affected(s.db.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, id))
 }
 
-// InsertToken stores the hash of a newly issued access token.
+// tokenIdleSeconds is how long a token stays valid without being used.
+const tokenIdleSeconds = 180 * 24 * 3600
+
+// InsertToken stores the hash of a newly issued access token. A token issued earlier to
+// the same user on the same device is replaced, and tokens that have gone unused for
+// too long are removed, so the table does not grow with every login.
 func (s *Store) InsertToken(ctx context.Context, tokenHash string, userID int64, deviceID, deviceUUID string) error {
 	now := s.now()
-	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO tokens (token_hash, user_id, device_id, device_uuid, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		tokenHash, userID, deviceID, deviceUUID, now, now)
-	return err
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		if deviceID != "" {
+			if _, err := tx.ExecContext(ctx,
+				`DELETE FROM tokens WHERE user_id = ? AND device_id = ? AND device_uuid = ?`, userID, deviceID, deviceUUID); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM tokens WHERE last_used_at < ?`, now-tokenIdleSeconds); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx,
+			`INSERT INTO tokens (token_hash, user_id, device_id, device_uuid, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, ?)`,
+			tokenHash, userID, deviceID, deviceUUID, now, now)
+		return err
+	})
 }
 
-// UserByTokenHash returns the owner of a token, or ErrNotFound.
+// UserByTokenHash returns the owner of a token, or ErrNotFound when the token is unknown
+// or has gone unused for longer than tokenIdleSeconds.
 func (s *Store) UserByTokenHash(ctx context.Context, tokenHash string) (*User, error) {
 	var lastUsed int64
+	now := s.now()
 	row := s.db.QueryRowContext(ctx,
-		`SELECT `+userCols+`, t.last_used_at FROM tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ?`, tokenHash)
+		`SELECT `+userCols+`, t.last_used_at FROM tokens t JOIN users u ON u.id = t.user_id
+		 WHERE t.token_hash = ? AND t.last_used_at >= ?`, tokenHash, now-tokenIdleSeconds)
 	var u User
 	err := row.Scan(&u.ID, &u.Name, &u.PasswordHash, &u.DisplayName, &u.Email, &u.Note, &u.IsAdmin, &u.Status, &u.ABGuid, &u.CreatedAt, &lastUsed)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -159,7 +178,7 @@ func (s *Store) UserByTokenHash(ctx context.Context, tokenHash string) (*User, e
 		return nil, err
 	}
 	// Refresh at most hourly so that reads do not turn into a write per request.
-	if now := s.now(); now-lastUsed > 3600 {
+	if now-lastUsed > 3600 {
 		if _, err := s.db.ExecContext(ctx, `UPDATE tokens SET last_used_at = ? WHERE token_hash = ?`, now, tokenHash); err != nil {
 			return nil, err
 		}

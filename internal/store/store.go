@@ -21,7 +21,8 @@ var (
 
 // Store is a handle to the database. It is safe for concurrent use.
 type Store struct {
-	db *sql.DB
+	db    *sql.DB
+	clock func() time.Time // replaced in tests
 }
 
 // migrations are applied in order; never edit an entry once released, append a new one.
@@ -74,6 +75,10 @@ var migrations = []string{
 		color   INTEGER NOT NULL,
 		PRIMARY KEY (user_id, name)
 	) WITHOUT ROWID;`,
+
+	// A login that could not claim a device because another account owns its ID.
+	`ALTER TABLE devices ADD COLUMN refused_user TEXT NOT NULL DEFAULT '';
+	ALTER TABLE devices ADD COLUMN refused_at INTEGER NOT NULL DEFAULT 0;`,
 }
 
 // Open opens (creating if needed) the database file at path and applies pending migrations.
@@ -85,7 +90,7 @@ func Open(path string) (*Store, error) {
 	}
 	// One connection serializes all access, which keeps SQLite free of lock contention.
 	db.SetMaxOpenConns(1)
-	s := &Store{db: db}
+	s := &Store{db: db, clock: time.Now}
 	if err := s.migrate(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate %s: %w", path, err)
@@ -133,7 +138,7 @@ func (s *Store) tx(ctx context.Context, fn func(*sql.Tx) error) error {
 	return tx.Commit()
 }
 
-func (s *Store) now() int64 { return time.Now().Unix() }
+func (s *Store) now() int64 { return s.clock().Unix() }
 
 // isConstraint reports whether err is a UNIQUE or PRIMARY KEY violation.
 func isConstraint(err error) bool {
