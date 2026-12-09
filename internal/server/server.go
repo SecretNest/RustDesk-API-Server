@@ -59,6 +59,7 @@ func (s *Server) routes() {
 		writeError(w, http.StatusNotFound, "Not found")
 	})
 	s.accountRoutes()
+	s.abRoutes()
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
