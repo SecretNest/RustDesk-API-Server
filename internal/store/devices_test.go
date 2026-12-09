@@ -222,3 +222,27 @@ func TestRefusedBindIsRecorded(t *testing.T) {
 		t.Fatalf("notice survived unbind: %+v", devs[0])
 	}
 }
+
+func TestUnbindUserDevice(t *testing.T) {
+	s := newStore(t)
+	a := mustUser(t, s, "alice", false)
+	b := mustUser(t, s, "bob", false)
+	if err := s.BindDevice(ctx, "100", "u", a.ID, "pc", "linux"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UnbindUserDevice(ctx, b.ID, "100"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unbind by a non-owner: err = %v, want ErrNotFound", err)
+	}
+	if _, total, _ := s.ListUserDevices(ctx, a.ID, 0, 10); total != 1 {
+		t.Fatal("a non-owner unbound the device")
+	}
+	if err := s.UnbindUserDevice(ctx, a.ID, "100"); err != nil {
+		t.Fatal(err)
+	}
+	if _, total, _ := s.ListUserDevices(ctx, a.ID, 0, 10); total != 0 {
+		t.Fatal("device still bound")
+	}
+	if all, _ := s.ListDevices(ctx); len(all) != 1 || all[0].UserID != nil {
+		t.Fatalf("the device record must remain, unbound: %+v", all)
+	}
+}

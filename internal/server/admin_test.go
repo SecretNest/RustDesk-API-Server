@@ -190,11 +190,15 @@ func TestSelfPasswordChange(t *testing.T) {
 
 func TestAdminPage(t *testing.T) {
 	e := newEnv(t)
-	for path, contentType := range map[string]string{
+	scripts := []string{"/admin/app.js", "/admin/book.js"}
+	assets := map[string]string{
 		"/admin":           "text/html; charset=utf-8",
-		"/admin/app.js":    "text/javascript; charset=utf-8",
 		"/admin/style.css": "text/css; charset=utf-8",
-	} {
+	}
+	for _, path := range scripts {
+		assets[path] = "text/javascript; charset=utf-8"
+	}
+	for path, contentType := range assets {
 		resp, body := e.do("GET", path, "", nil)
 		if resp.StatusCode != 200 || len(body) == 0 {
 			t.Fatalf("%s: %d, %d bytes", path, resp.StatusCode, len(body))
@@ -213,15 +217,38 @@ func TestAdminPage(t *testing.T) {
 		}
 	}
 
-	_, js := e.do("GET", "/admin/app.js", "", nil)
-	for _, sink := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"} {
-		if strings.Contains(string(js), sink) {
-			t.Errorf("app.js uses %s; untrusted device strings must go through textContent", sink)
+	_, html := e.do("GET", "/admin", "", nil)
+	for _, path := range scripts {
+		_, js := e.do("GET", path, "", nil)
+		for _, sink := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("} {
+			if strings.Contains(string(js), sink) {
+				t.Errorf("%s uses %s; untrusted strings must go through textContent", path, sink)
+			}
+		}
+		// Browser prompt/confirm/alert boxes are replaced by dialogs in the page.
+		for _, box := range []string{"prompt(", "confirm(", "alert("} {
+			if strings.Contains(string(js), box) {
+				t.Errorf("%s uses the browser's %s box", path, strings.TrimSuffix(box, "("))
+			}
+		}
+		if !strings.Contains(string(html), `<script src="`+path+`"></script>`) {
+			t.Errorf("index.html does not load %s", path)
 		}
 	}
-	_, html := e.do("GET", "/admin", "", nil)
-	if strings.Contains(string(html), "<script>") || strings.Contains(string(html), "onclick=") {
-		t.Error("index.html contains inline script, which the Content-Security-Policy blocks")
+	if strings.Contains(string(html), "<script>") || strings.Contains(string(html), "onclick=") || strings.Contains(string(html), "style=") {
+		t.Error("index.html contains inline script or style, which the Content-Security-Policy blocks")
+	}
+
+	// Every signed-in user can manage their own address book from the page, through the
+	// same endpoints the RustDesk client uses.
+	_, book := e.do("GET", "/admin/book.js", "", nil)
+	for _, endpoint := range []string{"/api/ab/personal", "/api/ab/peers", "/api/ab/tags/", "/api/ab/peer/add/", "/api/ab/peer/update/", "/api/ab/peer/", "/api/ab/tag/add/", "/api/ab/tag/rename/", "/api/ab/tag/update/", "/api/ab/tag/"} {
+		if !strings.Contains(string(book), endpoint) {
+			t.Errorf("book.js does not use %s", endpoint)
+		}
+	}
+	if !strings.Contains(string(html), "Address book") {
+		t.Error("the page has no address book view")
 	}
 
 	// The page shows and hides its views with the hidden attribute. Author rules such as
@@ -271,5 +298,67 @@ func TestAdminSeesRefusedLogin(t *testing.T) {
 	_, js := e.do("GET", "/admin/app.js", "", nil)
 	if !strings.Contains(string(js), "refused_user") {
 		t.Error("the admin page does not show refused logins")
+	}
+}
+
+// Every user, administrator or not, can see the devices bound to their own account on
+// the page and remove one from the account. Nobody can see or touch another user's.
+func TestSelfDevices(t *testing.T) {
+	e, _, _ := adminEnv(t)
+	e.addUser("bob", testPassword, false)
+	login := func(name, id, uuid string) string {
+		resp, body := e.do("POST", "/api/login", "", map[string]any{"username": name, "password": testPassword, "id": id, "uuid": uuid, "type": "account"})
+		if resp.StatusCode != 200 {
+			t.Fatalf("login: %d %s", resp.StatusCode, body)
+		}
+		return obj(t, body)["access_token"].(string)
+	}
+	e.do("POST", "/api/sysinfo", "", sysinfoBody("100", "u100", "alice-pc"))
+	alice := login("alice", "100", "u100")
+	login("alice", "101", "u101")
+	bob := login("bob", "200", "u200")
+
+	resp, body := e.do("GET", "/api/self/devices", alice, nil)
+	devs := list(t, body)
+	if resp.StatusCode != 200 || len(devs) != 2 || devs[0]["id"] != "100" || devs[1]["id"] != "101" {
+		t.Fatalf("alice's devices: %d %s", resp.StatusCode, body)
+	}
+	if devs[0]["hostname"] != "alice-pc" || devs[0]["os"] != "Linux / Ubuntu 26.04" || devs[0]["version"] != "1.5.5" || devs[0]["last_online_at"].(float64) == 0 {
+		t.Fatalf("device details: %v", devs[0])
+	}
+	for _, internal := range []string{"refused_user", "refused_at", "user", "uuid"} {
+		if _, present := devs[0][internal]; present {
+			t.Errorf("own-device list exposes %q", internal)
+		}
+	}
+	resp, body = e.do("GET", "/api/self/devices", "", nil)
+	wantError(t, resp, body, 401)
+
+	// Bob can neither see nor remove alice's device, and cannot learn that it exists.
+	resp, body = e.do("POST", "/api/self/devices/100/unbind", bob, nil)
+	wantError(t, resp, body, 404)
+	resp, body = e.do("POST", "/api/self/devices/does-not-exist/unbind", bob, nil)
+	wantError(t, resp, body, 404)
+	resp, body = e.do("POST", "/api/self/devices/100/unbind", "", nil)
+	wantError(t, resp, body, 401)
+
+	resp, body = e.do("POST", "/api/self/devices/100/unbind", alice, nil)
+	wantOK(t, resp, body)
+	_, body = e.do("GET", "/api/self/devices", alice, nil)
+	if devs := list(t, body); len(devs) != 1 || devs[0]["id"] != "101" {
+		t.Fatalf("after removing 100: %s", body)
+	}
+	_, body = e.do("GET", "/api/self/devices", bob, nil)
+	if devs := list(t, body); len(devs) != 1 || devs[0]["id"] != "200" {
+		t.Fatalf("bob's devices changed: %s", body)
+	}
+	// The device still exists, unbound; removing it again is a 404 for alice.
+	resp, body = e.do("POST", "/api/self/devices/100/unbind", alice, nil)
+	wantError(t, resp, body, 404)
+
+	_, js := e.do("GET", "/admin/app.js", "", nil)
+	_, html := e.do("GET", "/admin", "", nil)
+	if !strings.Contains(string(js), "/api/self/devices") || !strings.Contains(string(html), "My devices") {
+		t.Error("the page does not show the user's own devices")
 	}
 }

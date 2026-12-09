@@ -32,7 +32,7 @@ OIDC, 2FA, email-code login, shared address books, device groups, strategy push,
 | Storage | SQLite via `modernc.org/sqlite` | Pure Go, no CGO; one data file, backup is a file copy |
 | Password hashing | `golang.org/x/crypto/bcrypt` | Mature and sufficient |
 | Tokens | 32 random bytes, opaque; only the SHA-256 is stored | Individually revocable; no "JWT secret not configured" class of problem |
-| Admin page | One embedded static HTML file with vanilla JS (`embed`) | No frontend build chain |
+| Web page | Embedded static HTML, CSS, and vanilla JS files (`embed`) | No frontend build chain |
 | Image | Multi-stage build, runtime `gcr.io/distroless/static`; starts as root and drops to an unprivileged user before serving | Small, no shell |
 
 The two Go modules above are the only external dependencies.
@@ -143,8 +143,10 @@ Online status is queried by the client from hbbs; this server is not involved.
   - Users: list, create, change password, enable/disable, delete (deleting also removes the user's tokens and address book, and unbinds their devices).
   - Devices: list all (including unbound), delete, unbind.
   - An admin cannot disable or delete their own account, so at least one active admin always exists.
-- Any logged-in user can change their own password at `/admin` (`PUT /api/self/password`).
+- Any logged-in user can change their own password at `/admin` (`PUT /api/self/password`), see the devices bound to their own account (`GET /api/self/devices`), and remove one from the account (`POST /api/self/devices/{id}/unbind`; a device that is missing or belongs to someone else gives the same `404`). The device record stays, unbound, and is bound again at the next login on that device.
 - Passwords are 8 to 72 bytes (72 is bcrypt's limit). User names are 1 to 64 characters from `A-Z a-z 0-9 . _ @ -`, unique case-insensitively.
+- The page has one section per task, chosen from a navigation list and addressed by URL fragment: Address book, My devices, and Account for every user; Users and All devices for administrators only. Questions and forms use in-page `<dialog>` elements, not browser prompts.
+- The Address book section lets a user see and manage their own address book: add an entry by RustDesk ID, edit alias, tags, and note, delete entries, and add, rename, recolor, or delete tags. It uses the client endpoints of section 5.2 (`/api/ab/*`) and no others, so the page and the client always work on the same data and the same validation applies. Tag colors are the client's ARGB integers.
 - The admin page is served with a Content-Security-Policy that forbids inline script, and renders all server data as text: device details come from unauthenticated clients.
 - Initial admin: on first start with no users in the database, one is created from `RDAPI_ADMIN_USERNAME` (default `admin`) and `RDAPI_ADMIN_PASSWORD`; if the password is unset, a random one is generated and printed to the log once.
 

@@ -11,7 +11,7 @@ import (
 	"github.com/SecretNest/RustDesk-API-Server/internal/store"
 )
 
-//go:embed web/index.html web/app.js web/style.css
+//go:embed web/index.html web/app.js web/book.js web/style.css
 var web embed.FS
 
 var userNamePattern = regexp.MustCompile(`^[A-Za-z0-9._@-]{1,64}$`)
@@ -28,12 +28,15 @@ func (s *Server) adminRoutes() {
 	s.mux.HandleFunc("POST /api/admin/devices/{id}/unbind", s.admin(s.adminUnbindDevice))
 	s.mux.HandleFunc("DELETE /api/admin/devices/{id}", s.admin(s.adminDeleteDevice))
 	s.mux.HandleFunc("PUT /api/self/password", s.authed(s.selfPassword))
+	s.mux.HandleFunc("GET /api/self/devices", s.authed(s.selfDevices))
+	s.mux.HandleFunc("POST /api/self/devices/{id}/unbind", s.authed(s.selfUnbindDevice))
 
 	s.mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/admin", http.StatusFound)
 	})
 	s.mux.HandleFunc("GET /admin", asset("web/index.html", "text/html; charset=utf-8"))
 	s.mux.HandleFunc("GET /admin/app.js", asset("web/app.js", "text/javascript; charset=utf-8"))
+	s.mux.HandleFunc("GET /admin/book.js", asset("web/book.js", "text/javascript; charset=utf-8"))
 	s.mux.HandleFunc("GET /admin/style.css", asset("web/style.css", "text/css; charset=utf-8"))
 }
 
@@ -266,4 +269,37 @@ func (s *Server) selfPassword(w http.ResponseWriter, r *http.Request, u *store.U
 		return
 	}
 	s.finish(w, s.st.SetUserPassword(r.Context(), u.ID, hash), "User not found")
+}
+
+// selfDevice is what a user sees about a device bound to their own account.
+type selfDevice struct {
+	ID           string `json:"id"`
+	Hostname     string `json:"hostname"`
+	Username     string `json:"username"`
+	OS           string `json:"os"`
+	Version      string `json:"version"`
+	LastOnlineAt int64  `json:"last_online_at"`
+}
+
+// maxSelfDevices bounds the own-device list; an account does not get near it by logging in.
+const maxSelfDevices = 1000
+
+// selfDevices lists the devices bound to the caller's account.
+func (s *Server) selfDevices(w http.ResponseWriter, r *http.Request, u *store.User) {
+	devs, _, err := s.st.ListUserDevices(r.Context(), u.ID, 0, maxSelfDevices)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	out := make([]selfDevice, 0, len(devs))
+	for _, d := range devs {
+		out = append(out, selfDevice{ID: d.ID, Hostname: d.Hostname, Username: d.Username, OS: d.OS, Version: d.Version, LastOnlineAt: d.LastOnlineAt})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// selfUnbindDevice removes a device from the caller's account. The device record stays,
+// unbound, and is bound again the next time someone logs in on it.
+func (s *Server) selfUnbindDevice(w http.ResponseWriter, r *http.Request, u *store.User) {
+	s.finish(w, s.st.UnbindUserDevice(r.Context(), u.ID, r.PathValue("id")), "Device not found")
 }

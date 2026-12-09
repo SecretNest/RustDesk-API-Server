@@ -177,3 +177,10 @@ func (s *Store) DeleteDevice(ctx context.Context, id string) error {
 func (s *Store) UnbindDevice(ctx context.Context, id string) error {
 	return affected(s.db.ExecContext(ctx, `UPDATE devices SET user_id = NULL, refused_user = '', refused_at = 0 WHERE id = ?`, id))
 }
+
+// UnbindUserDevice detaches a device from userID. It returns ErrNotFound when the device
+// does not exist or belongs to someone else, without telling the two apart.
+func (s *Store) UnbindUserDevice(ctx context.Context, userID int64, id string) error {
+	return affected(s.db.ExecContext(ctx,
+		`UPDATE devices SET user_id = NULL, refused_user = '', refused_at = 0 WHERE id = ? AND user_id = ?`, id, userID))
+}
