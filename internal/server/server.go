@@ -60,6 +60,7 @@ func (s *Server) routes() {
 	})
 	s.accountRoutes()
 	s.abRoutes()
+	s.deviceRoutes()
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
