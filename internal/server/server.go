@@ -32,8 +32,13 @@ type Server struct {
 	st       *store.Store
 	maxPeers int
 	log      *slog.Logger
+	// throttle counts failed logins for existing accounts. Its size is bounded by the
+	// number of accounts, so it cannot be flooded.
 	throttle *auth.Throttle
-	mux      *http.ServeMux
+	// decoys counts failed logins for names that are not accounts, so that they get the
+	// same answers as real ones. Flooding it affects only invented names.
+	decoys *auth.Throttle
+	mux    *http.ServeMux
 }
 
 // New builds a Server.
@@ -43,6 +48,7 @@ func New(o Options) *Server {
 		maxPeers: o.MaxPeersPerAB,
 		log:      o.Logger,
 		throttle: auth.NewThrottle(5, 5*time.Minute, time.Now),
+		decoys:   auth.NewThrottle(5, 5*time.Minute, time.Now),
 		mux:      http.NewServeMux(),
 	}
 	s.routes()

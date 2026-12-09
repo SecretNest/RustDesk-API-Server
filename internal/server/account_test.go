@@ -124,3 +124,27 @@ func TestDisabledUserTokenStopsWorking(t *testing.T) {
 	resp, body := e.do("POST", "/api/currentUser", token, map[string]any{})
 	wantError(t, resp, body, 401)
 }
+
+// Failed logins for names that are not accounts must be answered exactly like those for
+// real accounts (so names cannot be enumerated), but must be counted apart from them:
+// invented names are unlimited, and must never crowd real accounts out of the throttle.
+func TestUnknownNamesAreThrottledApartFromAccounts(t *testing.T) {
+	e := newEnv(t)
+	e.addUser("alice", testPassword, false)
+	for i := 0; i < 5; i++ {
+		resp, body := e.do("POST", "/api/login", "", map[string]any{"username": "ghost", "password": "wrong-password"})
+		wantError(t, resp, body, 401)
+	}
+	resp, body := e.do("POST", "/api/login", "", map[string]any{"username": "ghost", "password": "wrong-password"})
+	wantError(t, resp, body, 429)
+	if e.s.throttle.Locked("ghost") {
+		t.Fatal("a name that is not an account occupies the account throttle")
+	}
+
+	for i := 0; i < 5; i++ {
+		e.do("POST", "/api/login", "", map[string]any{"username": "alice", "password": "wrong-password"})
+	}
+	if !e.s.throttle.Locked("alice") {
+		t.Fatal("a real account is not tracked by the account throttle")
+	}
+}

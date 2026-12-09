@@ -66,7 +66,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Unsupported login type")
 		return
 	}
-	if s.throttle.Locked(req.Username) {
+	if s.throttle.Locked(req.Username) || s.decoys.Locked(req.Username) {
 		writeError(w, http.StatusTooManyRequests, "Too many failed attempts, try again later")
 		return
 	}
@@ -80,7 +80,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		hash = u.PasswordHash
 	}
 	if !auth.CheckPassword(hash, req.Password) || u == nil {
-		s.throttle.Fail(req.Username)
+		if u != nil {
+			s.throttle.Fail(u.Name)
+		} else {
+			s.decoys.Fail(req.Username)
+		}
 		writeError(w, http.StatusUnauthorized, "Invalid username or password")
 		return
 	}

@@ -21,6 +21,7 @@ const testPassword = "password1"
 type env struct {
 	t   *testing.T
 	st  *store.Store
+	s   *Server
 	srv *httptest.Server
 }
 
@@ -33,7 +34,7 @@ func newEnvWith(t *testing.T, maxPeers int) *env {
 	s := New(Options{Store: st, MaxPeersPerAB: maxPeers, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(func() { srv.Close(); st.Close() })
-	return &env{t: t, st: st, srv: srv}
+	return &env{t: t, st: st, s: s, srv: srv}
 }
 
 func newEnv(t *testing.T) *env { return newEnvWith(t, 0) }
