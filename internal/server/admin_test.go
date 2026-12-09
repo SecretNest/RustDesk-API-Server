@@ -256,3 +256,20 @@ func TestSelfPasswordChangeIsThrottled(t *testing.T) {
 		t.Fatalf("password changed while throttled: %v", err)
 	}
 }
+
+func TestAdminSeesRefusedLogin(t *testing.T) {
+	e, admin, _ := adminEnv(t)
+	e.addUser("bob", testPassword, false)
+	e.do("POST", "/api/login", "", map[string]any{"username": "alice", "password": testPassword, "id": "100", "uuid": "real"})
+	e.do("POST", "/api/login", "", map[string]any{"username": "bob", "password": testPassword, "id": "100", "uuid": "other"})
+
+	_, body := e.do("GET", "/api/admin/devices", admin, nil)
+	d := list(t, body)[0]
+	if d["user"] != "alice" || d["refused_user"] != "bob" || d["refused_at"].(float64) == 0 {
+		t.Fatalf("refused login is not visible to the administrator: %v", d)
+	}
+	_, js := e.do("GET", "/admin/app.js", "", nil)
+	if !strings.Contains(string(js), "refused_user") {
+		t.Error("the admin page does not show refused logins")
+	}
+}

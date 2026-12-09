@@ -103,25 +103,37 @@ Cloudflare Tunnel: add a public hostname to your tunnel with the service set to 
 
 Everything is stored in `/data/rustdesk-api-server.db`. To back up, stop the container first and then copy the volume. Copying the files while the server is running can produce a backup that does not open.
 
-The container runs as a non-root user (UID 65532). A named volume works out of the box. If you bind-mount a host directory instead, make it writable by that user: `chown 65532:65532 /path/on/host`.
+A named volume and a host directory mounted at `/data` both work without preparation. The container starts as root only to look at who owns `/data`, then gives up root before it opens the database or the network port:
+
+- If a regular user owns the directory, the server runs as that user, so the files in a host directory stay yours.
+- If root owns it (Docker creates a missing host directory that way), the directory is handed to the unprivileged user 65532 and the server runs as that user.
+- If you start the container with `--user <uid>:<gid>` (or `user:` in Compose), the server runs as that user from the start and never has root. The directory must then be writable by that user.
+
+If you drop all capabilities from the container, keep `CHOWN`, `SETUID`, and `SETGID`, or use `--user`.
 
 ## Administration
 
-The admin page at `/admin` lets administrators add users, set passwords, disable or delete users, and see, unbind, or delete devices. Every user can log in there to change their own password. Changing a password or disabling a user signs them out everywhere.
+The admin page at `/admin` lets administrators add users, set passwords, disable or delete users, and see, unbind, or delete devices. The device table also shows when a login could not claim a device. Every user can log in there to change their own password. Changing a password or disabling a user signs them out everywhere.
 
 ## How devices are listed
 
 Every RustDesk client that has this server as its API server reports its ID and basic system details, without logging in. A device is attached to an account when someone logs in to that account on it, and from then on it appears in that account's device list. Devices nobody has logged in on are visible only to administrators.
 
-A device record follows the installation that registered its ID. If a machine keeps its RustDesk ID across an operating system reinstall, log in to the same account on it again and the record follows the new installation. If the ID is attached to a different account, an administrator has to unbind or delete the device on the admin page first.
+A device record follows the installation that registered its ID. If a machine keeps its RustDesk ID across an operating system reinstall, log in to the same account on it again and the record follows the new installation. If the ID is attached to a different account, the login itself still succeeds but the device is not added to the list; the admin page shows a notice on that device, and an administrator has to unbind or delete it first.
 
 ## Security notes
 
 - Use HTTPS in front of the server (see above).
 - The lock is per user name, so anyone who can reach the server can keep a known name locked out by failing logins on purpose. Give the first administrator a name that is not `admin` (`RDAPI_ADMIN_USERNAME`) if the server is reachable by people you do not trust.
 - Five failed logins in a row lock a user name for five minutes. Wrong guesses at the current password on the change-password form count toward the same limit.
-- Access tokens do not expire on their own. They are revoked on logout, on password change, and when the user is disabled or deleted.
+- A session ends on logout, on password change, when the user is disabled or deleted, when the same user logs in again on the same device, and after 180 days without use.
 - Device registration is unauthenticated by design of the RustDesk protocol. Anyone who can reach the server can create device records, including for an ID that is not theirs, but cannot attach one to an account without that account's password. Logging in on the real device reclaims its ID from such a record. Device IDs are limited to 32 letters, digits, `_`, and `-`, and reported details are cut to 256 bytes each; the number of records is not limited. Unclaimed records are visible only to administrators, who can delete them.
+
+## Troubleshooting
+
+**`unable to open database file` at startup (version 0.1.0).** The data directory is not writable by the container's user. Upgrade to 0.1.1 or later, which adapts to the directory's owner, or run `chown 65532:65532` on the host directory.
+
+**`data directory /data is not writable by this process`.** The message names the user the server runs as. Make the directory writable by that user, or start the container as the directory's owner with `--user`.
 
 ## Building from source
 

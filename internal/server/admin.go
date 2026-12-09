@@ -210,6 +210,9 @@ type adminDevice struct {
 	Version      string `json:"version"`
 	User         string `json:"user"`
 	LastOnlineAt int64  `json:"last_online_at"`
+	// RefusedUser and RefusedAt report the last login that could not claim this device.
+	RefusedUser string `json:"refused_user"`
+	RefusedAt   int64  `json:"refused_at"`
 }
 
 func (s *Server) adminListDevices(w http.ResponseWriter, r *http.Request, _ *store.User) {
@@ -220,7 +223,7 @@ func (s *Server) adminListDevices(w http.ResponseWriter, r *http.Request, _ *sto
 	}
 	out := make([]adminDevice, 0, len(devs))
 	for _, d := range devs {
-		out = append(out, adminDevice{ID: d.ID, Hostname: d.Hostname, Username: d.Username, OS: d.OS, Version: d.Version, User: d.UserName, LastOnlineAt: d.LastOnlineAt})
+		out = append(out, adminDevice{ID: d.ID, Hostname: d.Hostname, Username: d.Username, OS: d.OS, Version: d.Version, User: d.UserName, LastOnlineAt: d.LastOnlineAt, RefusedUser: d.RefusedUser, RefusedAt: d.RefusedAt})
 	}
 	writeJSON(w, http.StatusOK, out)
 }

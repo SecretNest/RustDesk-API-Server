@@ -137,6 +137,7 @@ function deviceRow(d) {
     cell(d.version),
     cell(d.user || '(none)'),
     cell(when(d.last_online_at)),
+    cell(d.refused_user ? 'Login by ' + d.refused_user + ' was refused on ' + when(d.refused_at) + ': the ID belongs to another account. Unbind the device to let it be claimed.' : '', 'wrap'),
     actions(...buttons),
   );
   return tr;

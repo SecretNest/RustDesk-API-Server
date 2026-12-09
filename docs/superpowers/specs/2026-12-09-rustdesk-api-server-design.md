@@ -33,7 +33,7 @@ OIDC, 2FA, email-code login, shared address books, device groups, strategy push,
 | Password hashing | `golang.org/x/crypto/bcrypt` | Mature and sufficient |
 | Tokens | 32 random bytes, opaque; only the SHA-256 is stored | Individually revocable; no "JWT secret not configured" class of problem |
 | Admin page | One embedded static HTML file with vanilla JS (`embed`) | No frontend build chain |
-| Image | Multi-stage build, runtime `gcr.io/distroless/static`, non-root | Small, no shell |
+| Image | Multi-stage build, runtime `gcr.io/distroless/static`; starts as root and drops to an unprivileged user before serving | Small, no shell |
 
 The two Go modules above are the only external dependencies.
 
@@ -60,7 +60,7 @@ Dependency direction: `server` → `auth`, `store`. `store` knows nothing about 
   - `status`: 1 active, 0 disabled.
   - `ab_guid`: guid of the user's personal address book, a UUID generated when the user is created.
 - `tokens(token_hash PK, user_id, device_id, device_uuid, created_at, last_used_at)`
-- `devices(id PK, uuid, user_id NULL, hostname, username, os, cpu, memory, version, info_json, last_online_at, created_at)`
+- `devices(id PK, uuid, user_id NULL, hostname, username, os, cpu, memory, version, info_json, last_online_at, created_at, refused_user, refused_at)`
   - `id` is the RustDesk ID; a NULL `user_id` means the device is not yet bound to an account.
 - `ab_peers(user_id, id, data_json, PRIMARY KEY(user_id, id))`
   - Each user has exactly one personal address book, so `user_id` is the key.
@@ -111,7 +111,7 @@ On login and on `currentUser`, if the request carries `id`/`uuid`, that device i
 
 `Peer` = `{id, hash, username, hostname, platform, alias, tags:[…], note}`. Other fields the client sends (such as `forceAlwaysRelay`, `rdpPort`, `rdpUsername`) are stored and returned along with the rest of the object.
 
-`{guid}` must equal the current user's `ab_guid`, otherwise `403`. Update changes only the fields present in the request.
+`{guid}` must equal the current user's `ab_guid`, otherwise `403`. Update changes only the fields present in the request. Adding a peer that is already in the book merges the two: an empty value (null, `""`, or an empty list) in the request does not replace a stored one, so a client with an out-of-date list cannot wipe an alias, tags, or a note. The string fields the client reads without checking (`hash`, `password`, `username`, `hostname`, `platform`, `alias`, `note`, `forceAlwaysRelay`, `rdpPort`, `rdpUsername`, `loginName`, `device_group_name`) must be strings or null and `same_server` must be a boolean or null; anything else is rejected with `400`.
 
 The legacy `GET/POST /api/ab` (whole-book read/write) is not implemented: the client only falls back to it when `/api/ab/personal` returns 404.
 
@@ -128,13 +128,13 @@ The legacy `GET/POST /api/ab` (whole-book read/write) is not implemented: the cl
 
 `Device` = `{id, info:{username, os, device_name}, status:1, user:<username>, user_name:<username>, device_group_name:"", note:""}`.
 
-`heartbeat` updates `last_online_at`. `heartbeat` and `sysinfo` are unauthenticated (the client sends no token), so any device that can reach the server can register itself; a device only belongs to a user once that user logs in from it, and unbound devices are visible only on the admin page. An unauthenticated request can never change which installation an ID belongs to: `sysinfo` and `heartbeat` with a `uuid` that does not match the registered one change nothing. Because registration is unauthenticated, whoever reports an ID first holds its record, so a login must be able to reclaim it: when a user logs in from a device whose `uuid` differs from the registered one, the record moves to the new `uuid` if nobody owns it or the same user owns it (for example after an OS reinstall), and the details reported under the old `uuid` are discarded. A record owned by another user is left untouched; an admin must unbind or delete it first. The server cannot verify which installation really holds an ID (only hbbs can), so this is a trade-off: any account holder can claim an ID that no account owns yet, which needs a valid account and is undone by an admin, in exchange for unauthenticated callers being unable to lock a device out.
+`heartbeat` updates `last_online_at`. `heartbeat` and `sysinfo` are unauthenticated (the client sends no token), so any device that can reach the server can register itself; a device only belongs to a user once that user logs in from it, and unbound devices are visible only on the admin page. An unauthenticated request can never change which installation an ID belongs to: `sysinfo` and `heartbeat` with a `uuid` that does not match the registered one change nothing. Because registration is unauthenticated, whoever reports an ID first holds its record, so a login must be able to reclaim it: when a user logs in from a device whose `uuid` differs from the registered one, the record moves to the new `uuid` if nobody owns it or the same user owns it (for example after an OS reinstall), and the details reported under the old `uuid` are discarded. A record owned by another user is left untouched; an admin must unbind or delete it first. The login itself still succeeds and the client shows nothing, so the refusal (user name and time) is recorded on the device and shown on the admin page until the device is unbound or rebound. The server cannot verify which installation really holds an ID (only hbbs can), so this is a trade-off: any account holder can claim an ID that no account owns yet, which needs a valid account and is undone by an admin, in exchange for unauthenticated callers being unable to lock a device out.
 
 Online status is queried by the client from hbbs; this server is not involved.
 
 ### 5.4 Accepted and ignored
 
-`POST /api/audit/{conn,file,alarm}` and `POST /api/record` return `200` with an empty body and discard the payload. `POST /api/oidc/auth` and `GET /api/oidc/auth-query` return `{"error":"OIDC is not supported"}`.
+`POST /api/audit/{conn,file,alarm}` and `POST /api/record` return `200` with an empty body and discard the payload. `POST /api/switch-grant` returns `{"accepted": true}` and discards the grant: the client registers one when the user switches sides and logs an error on any other answer, and nothing in an open-source deployment reads it. `POST /api/oidc/auth` and `GET /api/oidc/auth-query` return `{"error":"OIDC is not supported"}`.
 
 ## 6. Administration
 
@@ -164,12 +164,12 @@ One client behavior the README must document: when the API server is set to `htt
 
 - The server speaks plain HTTP only. When exposed to the internet it must sit behind an HTTPS reverse proxy; the README says so prominently.
 - Login throttling: 5 consecutive failures for a username lock it for 5 minutes (in-memory counter). Unknown username and wrong password return the same error message. Wrong current-password attempts on `PUT /api/self/password` count toward the same limit.
-- Request bodies are capped at 1 MB; read and write timeouts are set.
+- Request bodies are capped at 1 MB; read and write timeouts are set. A body that is JSON `null`, or valid JSON followed by anything else, is rejected with `400`.
 - Unauthenticated input is bounded: device IDs must match `[A-Za-z0-9_-]{1,32}`, device uuids are at most 256 bytes, each reported device detail is cut to 256 bytes and unknown sysinfo fields are dropped, and the login throttle never stores a name longer than an account name can be or evicts a lock that is in force. The number of device records is not limited.
 - Known limitation: the login lock is per user name, so it can be used to keep a known name locked out.
-- Tokens do not expire; they are revoked on logout, password change, and user disable/delete.
-- The container runs as non-root.
-- The image has a Docker health check. The runtime image has no shell, so the binary checks itself (`rustdesk-api-server healthcheck`).
+- A token is revoked on logout, password change, and user disable/delete; it is replaced when the same user logs in again from the same device (same `id` and `uuid`); and it expires after 180 days without use. Expired rows are deleted at the next login.
+- The server never serves as root. The image starts as root for one purpose: to read the owner of the data directory and become that user before the database or the listening socket is opened. A directory owned by root is handed to UID/GID 65532 and the server runs as 65532. This makes a host directory mounted at `/data` work as it is (version 0.1.0 ran as a fixed UID 65532 and failed on such a mount with SQLite's `unable to open database file`). Started with `--user`, the server runs as that user and changes nothing. Before opening the database the server checks that the data directory is writable and, if not, fails with a message that names the user and the remedy.
+- The image has a Docker health check. The runtime image has no shell, so the binary checks itself (`rustdesk-api-server healthcheck`), probing loopback when `RDAPI_LISTEN` is a wildcard address and the configured address otherwise.
 
 ## 9. Error handling
 
@@ -189,7 +189,8 @@ One client behavior the README must document: when the API server is set to `htt
 Follows the practice in `SecretNest/VisualStore`:
 
 - `ci.yml`: on push / PR, run `go vet` and `go test`, and build the image without pushing.
-- `docker-publish.yml`: manual trigger; version read from the `VERSION` file (overridable in the form); platforms `linux/amd64` + `linux/arm64`; tags are the version and optionally `latest`.
+- Actions in both workflows are pinned to commit SHAs.
+- `docker-publish.yml`: manual trigger; runs `go vet` and `go test` first and pushes nothing if they fail; version read from the `VERSION` file (overridable in the form); platforms `linux/amd64` + `linux/arm64`; tags are the version and optionally `latest`.
   - Push to `ghcr.io/secretnest/rustdesk-api-server` (`GITHUB_TOKEN`).
   - Push to `${ACR_REGISTRY}/secretnest/rustdesk-api-server` (org secrets `ACR_REGISTRY`, `ACR_USERNAME`, `ACR_PASSWORD`).
   - Provenance and SBOM off (ACR rejects attestation manifests).

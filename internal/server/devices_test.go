@@ -249,3 +249,13 @@ func TestDeviceRegistrationIsBounded(t *testing.T) {
 		t.Fatalf("hostname stored with %d bytes, want it cut to 256", len(got))
 	}
 }
+
+// The client registers a grant when the user switches sides and logs an error unless the
+// answer says it was accepted. Nothing here uses the grant.
+func TestSwitchGrantIsAccepted(t *testing.T) {
+	e := newEnv(t)
+	resp, body := e.do("POST", "/api/switch-grant", "", map[string]any{"id": "1", "switch_code_verifier": "v", "timestamp": "1", "signature": "s"})
+	if resp.StatusCode != 200 || obj(t, body)["accepted"] != true {
+		t.Fatalf("switch-grant: %d %s", resp.StatusCode, body)
+	}
+}

@@ -237,3 +237,47 @@ func TestABPagination(t *testing.T) {
 		t.Fatalf("page 2: %d %s", resp.StatusCode, body)
 	}
 }
+
+// The client assigns these fields to typed variables without checking them. A wrong type
+// stored here would make every later pull of the address book fail on that client.
+func TestABPeerFieldTypes(t *testing.T) {
+	e, token, guid := abEnv(t, 0)
+	resp, body := e.do("POST", "/api/ab/peer/add/"+guid, token, map[string]any{
+		"id": "1", "hash": "", "username": "u", "hostname": "h", "platform": "Linux", "alias": "", "tags": []string{},
+		"note": nil, "forceAlwaysRelay": "false", "rdpPort": "", "rdpUsername": "", "loginName": "", "device_group_name": "", "same_server": nil,
+	})
+	wantOK(t, resp, body)
+	resp, body = e.do("PUT", "/api/ab/peer/update/"+guid, token, map[string]any{"id": "1", "same_server": true})
+	wantOK(t, resp, body)
+
+	for _, field := range []string{"hash", "password", "username", "hostname", "platform", "alias", "note", "forceAlwaysRelay", "rdpPort", "rdpUsername", "loginName", "device_group_name"} {
+		for _, bad := range []any{5, true, []any{"x"}, map[string]any{"a": 1}} {
+			resp, body := e.do("POST", "/api/ab/peer/add/"+guid, token, map[string]any{"id": "2", field: bad})
+			if resp.StatusCode != 400 {
+				t.Errorf("add with %s = %v: status = %d, want 400 (%s)", field, bad, resp.StatusCode, body)
+			}
+			resp, body = e.do("PUT", "/api/ab/peer/update/"+guid, token, map[string]any{"id": "1", field: bad})
+			if resp.StatusCode != 400 {
+				t.Errorf("update with %s = %v: status = %d, want 400 (%s)", field, bad, resp.StatusCode, body)
+			}
+		}
+	}
+	resp, body = e.do("PUT", "/api/ab/peer/update/"+guid, token, map[string]any{"id": "1", "same_server": "yes"})
+	wantError(t, resp, body, 400)
+	if total, _ := e.peers(token, guid); total != 1 {
+		t.Fatalf("rejected input changed the book: total = %v", total)
+	}
+}
+
+func TestABAddExistingPeerKeepsDetails(t *testing.T) {
+	e, token, guid := abEnv(t, 0)
+	resp, body := e.do("POST", "/api/ab/peer/add/"+guid, token, map[string]any{"id": "1", "alias": "Office", "tags": []string{"work"}, "note": "n"})
+	wantOK(t, resp, body)
+	resp, body = e.do("POST", "/api/ab/peer/add/"+guid, token, map[string]any{"id": "1", "alias": "", "tags": []string{}, "note": "", "hostname": "pc"})
+	wantOK(t, resp, body)
+	_, peers := e.peers(token, guid)
+	p := peers[0]
+	if p["alias"] != "Office" || p["note"] != "n" || len(p["tags"].([]any)) != 1 || p["hostname"] != "pc" {
+		t.Fatalf("peer after a stale add: %v", p)
+	}
+}

@@ -71,6 +71,13 @@ func (s *Server) abTags(w http.ResponseWriter, r *http.Request, u *store.User) {
 	writeJSON(w, http.StatusOK, tags)
 }
 
+// peerStringFields are the peer fields the client reads into string variables without
+// checking them. A value of another type would make every later pull fail on the client.
+var peerStringFields = []string{
+	"hash", "password", "username", "hostname", "platform", "alias", "note",
+	"forceAlwaysRelay", "rdpPort", "rdpUsername", "loginName", "device_group_name",
+}
+
 // readPeer decodes a peer object and validates the fields the server relies on.
 func readPeer(w http.ResponseWriter, r *http.Request) (id string, data map[string]any, valid bool) {
 	if !readJSON(w, r, &data) {
@@ -80,6 +87,20 @@ func readPeer(w http.ResponseWriter, r *http.Request) (id string, data map[strin
 	if id == "" {
 		writeError(w, http.StatusBadRequest, "Missing peer id")
 		return "", nil, false
+	}
+	for _, key := range peerStringFields {
+		if v, present := data[key]; present && v != nil {
+			if _, isString := v.(string); !isString {
+				writeError(w, http.StatusBadRequest, key+" must be a string")
+				return "", nil, false
+			}
+		}
+	}
+	if v, present := data["same_server"]; present && v != nil {
+		if _, isBool := v.(bool); !isBool {
+			writeError(w, http.StatusBadRequest, "same_server must be true or false")
+			return "", nil, false
+		}
 	}
 	if tags, present := data["tags"]; present {
 		list, isList := tags.([]any)
@@ -122,7 +143,7 @@ func (s *Server) abPeerAdd(w http.ResponseWriter, r *http.Request, u *store.User
 	if _, present := data["tags"]; !present {
 		data["tags"] = []any{}
 	}
-	if err := s.st.PutPeer(r.Context(), u.ID, id, data); err != nil {
+	if err := s.st.AddPeer(r.Context(), u.ID, id, data); err != nil {
 		s.fail(w, err)
 		return
 	}

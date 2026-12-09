@@ -185,3 +185,30 @@ func TestPage(t *testing.T) {
 		}
 	}
 }
+
+// JSON null decodes into any Go value without error, so it has to be refused explicitly.
+func TestNullAndTrailingBodiesAreRejected(t *testing.T) {
+	e := newEnv(t)
+	u := e.addUser("alice", testPassword, false)
+	token := e.login("alice", testPassword)
+	for _, c := range []struct {
+		method, path, token string
+	}{
+		{"POST", "/api/login", ""},
+		{"POST", "/api/heartbeat", ""},
+		{"POST", "/api/sysinfo", ""},
+		{"POST", "/api/currentUser", token},
+		{"POST", "/api/ab/peer/add/" + u.ABGuid, token},
+		{"DELETE", "/api/ab/peer/" + u.ABGuid, token},
+		{"DELETE", "/api/ab/tag/" + u.ABGuid, token},
+		{"POST", "/api/ab/tag/add/" + u.ABGuid, token},
+		{"PUT", "/api/self/password", token},
+	} {
+		for _, body := range []string{"null", " null\n", `{} {}`, `[] x`} {
+			resp, out := e.do(c.method, c.path, c.token, body)
+			if resp.StatusCode != 400 {
+				t.Errorf("%s %s with body %q: status = %d, want 400 (%s)", c.method, c.path, body, resp.StatusCode, out)
+			}
+		}
+	}
+}

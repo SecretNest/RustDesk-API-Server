@@ -49,11 +49,19 @@ func (s *Server) deviceRoutes() {
 	s.mux.HandleFunc("/api/audit", discard)
 	s.mux.HandleFunc("/api/audit/{kind}", discard)
 	s.mux.HandleFunc("POST /api/record", discard)
+	s.mux.HandleFunc("POST /api/switch-grant", switchGrant)
 	s.mux.HandleFunc("POST /api/oidc/auth", noOIDC)
 	s.mux.HandleFunc("GET /api/oidc/auth-query", noOIDC)
 }
 
 func discard(w http.ResponseWriter, r *http.Request) { ok(w) }
+
+// switchGrant answers the grant the client registers when the user switches sides. No
+// part of this server or of the open-source rendezvous server reads such a grant, so it
+// is acknowledged and dropped; any other answer makes the client log an error.
+func switchGrant(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]bool{"accepted": true})
+}
 
 func noOIDC(w http.ResponseWriter, r *http.Request) {
 	writeError(w, http.StatusBadRequest, "OIDC is not supported")
