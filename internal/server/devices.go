@@ -4,12 +4,37 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
+	"strings"
 
 	"github.com/SecretNest/RustDesk-API-Server/internal/store"
 )
 
 // sysinfoVersion is what /api/sysinfo_ver reports. The client re-uploads sysinfo when it changes.
 const sysinfoVersion = "1"
+
+// Devices register themselves without authentication, so everything they send is
+// bounded: IDs are limited to characters that are safe in a URL path, and details are cut.
+const (
+	maxDeviceUUIDBytes   = 256
+	maxDeviceDetailBytes = 256
+)
+
+// deviceIDPattern covers numeric RustDesk IDs and custom IDs.
+var deviceIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
+
+// validDevice reports whether an ID and uuid pair may be stored.
+func validDevice(id, uuid string) bool {
+	return deviceIDPattern.MatchString(id) && uuid != "" && len(uuid) <= maxDeviceUUIDBytes
+}
+
+// clip cuts s to at most maxDeviceDetailBytes without splitting a UTF-8 sequence.
+func clip(s string) string {
+	if len(s) <= maxDeviceDetailBytes {
+		return s
+	}
+	return strings.ToValidUTF8(s[:maxDeviceDetailBytes], "")
+}
 
 func (s *Server) deviceRoutes() {
 	s.mux.HandleFunc("POST /api/heartbeat", s.heartbeat)
@@ -51,7 +76,7 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := map[string]any{"modified_at": req.ModifiedAt}
-	if req.ID != "" {
+	if validDevice(req.ID, req.UUID) {
 		known, err := s.st.TouchDevice(r.Context(), req.ID, req.UUID)
 		if err != nil {
 			s.fail(w, err)
@@ -74,20 +99,26 @@ func (s *Server) sysinfo(w http.ResponseWriter, r *http.Request) {
 		v, _ := raw[key].(string)
 		return v
 	}
-	in := store.Sysinfo{
-		ID: str("id"), UUID: str("uuid"), Hostname: str("hostname"), Username: str("username"),
-		OS: str("os"), CPU: str("cpu"), Memory: str("memory"), Version: str("version"),
-	}
-	if in.ID == "" || in.UUID == "" {
-		writeError(w, http.StatusBadRequest, "Missing id or uuid")
+	id, uuid := str("id"), str("uuid")
+	if !validDevice(id, uuid) {
+		writeError(w, http.StatusBadRequest, "Missing or invalid id or uuid")
 		return
 	}
-	buf, err := json.Marshal(raw)
+	// Only these known fields are kept, each cut to a fixed size.
+	details := map[string]string{}
+	for _, key := range []string{"hostname", "username", "os", "cpu", "memory", "version"} {
+		details[key] = clip(str(key))
+	}
+	buf, err := json.Marshal(details)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	in.InfoJSON = string(buf)
+	in := store.Sysinfo{
+		ID: id, UUID: uuid, Hostname: details["hostname"], Username: details["username"],
+		OS: details["os"], CPU: details["cpu"], Memory: details["memory"], Version: details["version"],
+		InfoJSON: string(buf),
+	}
 
 	err = s.st.UpsertSysinfo(r.Context(), in)
 	if errors.Is(err, store.ErrConflict) {

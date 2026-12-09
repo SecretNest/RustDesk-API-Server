@@ -165,6 +165,8 @@ One client behavior the README must document: when the API server is set to `htt
 - The server speaks plain HTTP only. When exposed to the internet it must sit behind an HTTPS reverse proxy; the README says so prominently.
 - Login throttling: 5 consecutive failures for a username lock it for 5 minutes (in-memory counter). Unknown username and wrong password return the same error message. Wrong current-password attempts on `PUT /api/self/password` count toward the same limit.
 - Request bodies are capped at 1 MB; read and write timeouts are set.
+- Unauthenticated input is bounded: device IDs must match `[A-Za-z0-9_-]{1,32}`, device uuids are at most 256 bytes, each reported device detail is cut to 256 bytes and unknown sysinfo fields are dropped, and the login throttle never stores a name longer than an account name can be or evicts a lock that is in force. The number of device records is not limited.
+- Known limitation: the login lock is per user name, so it can be used to keep a known name locked out.
 - Tokens do not expire; they are revoked on logout, password change, and user disable/delete.
 - The container runs as non-root.
 - The image has a Docker health check. The runtime image has no shell, so the binary checks itself (`rustdesk-api-server healthcheck`).

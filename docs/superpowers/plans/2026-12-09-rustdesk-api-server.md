@@ -4822,7 +4822,7 @@ An unofficial, open-source API server for self-hosted [RustDesk](https://github.
 
 Not included: OIDC / single sign-on, two-factor login, shared address books, device groups, strategies, audit logs, session recording uploads, and a web client. The client's calls for those features get a harmless empty answer.
 
-Tested with RustDesk client 1.5.5.
+Written against the API calls made by RustDesk client 1.5.5. Other versions may call endpoints this server does not know; please open an issue if one misbehaves.
 
 ## Quick start
 
@@ -4908,7 +4908,7 @@ Cloudflare Tunnel: add a public hostname to your tunnel with the service set to 
 
 ## Data and backups
 
-Everything is stored in `/data/rustdesk-api-server.db`. To back up, stop the container and copy the volume, or copy the `.db`, `.db-wal`, and `.db-shm` files together.
+Everything is stored in `/data/rustdesk-api-server.db`. To back up, stop the container first and then copy the volume. Copying the files while the server is running can produce a backup that does not open.
 
 The container runs as a non-root user (UID 65532). A named volume works out of the box. If you bind-mount a host directory instead, make it writable by that user: `chown 65532:65532 /path/on/host`.
 
@@ -4925,9 +4925,10 @@ A device record follows the installation that registered its ID. If a machine ke
 ## Security notes
 
 - Use HTTPS in front of the server (see above).
+- The lock is per user name, so anyone who can reach the server can keep a known name locked out by failing logins on purpose. Give the first administrator a name that is not `admin` (`RDAPI_ADMIN_USERNAME`) if the server is reachable by people you do not trust.
 - Five failed logins in a row lock a user name for five minutes. Wrong guesses at the current password on the change-password form count toward the same limit.
 - Access tokens do not expire on their own. They are revoked on logout, on password change, and when the user is disabled or deleted.
-- Device registration is unauthenticated by design of the RustDesk protocol. Anyone who can reach the server can create device records, including for an ID that is not theirs, but cannot attach one to an account without that account's password. Logging in on the real device reclaims its ID from such a record. Unclaimed records are visible only to administrators, who can delete them.
+- Device registration is unauthenticated by design of the RustDesk protocol. Anyone who can reach the server can create device records, including for an ID that is not theirs, but cannot attach one to an account without that account's password. Logging in on the real device reclaims its ID from such a record. Device IDs are limited to 32 letters, digits, `_`, and `-`, and reported details are cut to 256 bytes each; the number of records is not limited. Unclaimed records are visible only to administrators, who can delete them.
 
 ## Building from source
 

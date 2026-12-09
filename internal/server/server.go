@@ -159,10 +159,10 @@ func page(r *http.Request) (offset, limit int) {
 // bind attaches the calling device to the user. Failures are logged, never returned:
 // a login must not fail because the device record could not be updated.
 func (s *Server) bind(ctx context.Context, u *store.User, id, uuid, hostname, os string) {
-	if id == "" || uuid == "" {
+	if !validDevice(id, uuid) {
 		return
 	}
-	err := s.st.BindDevice(ctx, id, uuid, u.ID, hostname, os)
+	err := s.st.BindDevice(ctx, id, uuid, u.ID, clip(hostname), clip(os))
 	if errors.Is(err, store.ErrConflict) {
 		s.log.Warn("device not bound: ID is registered with a different uuid", "id", id, "user", u.Name)
 	} else if err != nil {

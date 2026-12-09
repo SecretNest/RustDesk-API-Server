@@ -6,12 +6,16 @@ import (
 	"time"
 )
 
-// maxEntries bounds memory when failures arrive for many distinct names.
-const maxEntries = 10000
+const (
+	// maxEntries bounds memory when failures arrive for many distinct names.
+	maxEntries = 10000
+	// maxNameBytes is the longest name worth tracking. Account names are at most 64
+	// bytes, so a longer name cannot belong to anyone and is never stored.
+	maxNameBytes = 64
+)
 
 type throttleEntry struct {
 	fails int
-	last  time.Time
 	until time.Time
 }
 
@@ -39,20 +43,22 @@ func (t *Throttle) Locked(name string) bool {
 
 // Fail records a failed login for name.
 func (t *Throttle) Fail(name string) {
+	if len(name) > maxNameBytes {
+		return
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := t.now()
 	key := strings.ToLower(name)
 	e := t.entries[key]
 	if e == nil {
-		if len(t.entries) >= maxEntries {
-			t.prune(now)
+		if len(t.entries) >= maxEntries && !t.makeRoom(now) {
+			return // every tracked name is locked; nothing may be evicted
 		}
 		e = &throttleEntry{}
 		t.entries[key] = e
 	}
 	e.fails++
-	e.last = now
 	if e.fails >= t.max {
 		e.fails = 0
 		e.until = now.Add(t.lock)
@@ -66,15 +72,16 @@ func (t *Throttle) Reset(name string) {
 	delete(t.entries, strings.ToLower(name))
 }
 
-// prune drops entries that are neither locked nor recently failed; if that frees
-// nothing, it drops everything rather than grow without bound.
-func (t *Throttle) prune(now time.Time) {
+// makeRoom evicts names that are not locked right now and reports whether any were.
+// Locks in force are never evicted, so flooding the table cannot release one; the
+// cost is that a flood can make other names lose their count of earlier failures.
+func (t *Throttle) makeRoom(now time.Time) bool {
+	freed := false
 	for k, e := range t.entries {
-		if now.After(e.until) && now.Sub(e.last) > t.lock {
+		if !now.Before(e.until) {
 			delete(t.entries, k)
+			freed = true
 		}
 	}
-	if len(t.entries) >= maxEntries {
-		t.entries = map[string]*throttleEntry{}
-	}
+	return freed
 }

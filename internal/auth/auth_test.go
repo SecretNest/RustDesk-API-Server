@@ -98,3 +98,38 @@ func TestThrottleIsBounded(t *testing.T) {
 		t.Fatalf("throttle tracks %d names, want at most %d", n, maxEntries)
 	}
 }
+
+// Login is unauthenticated, so the names it feeds the throttle are attacker-controlled.
+// A name too long to belong to any account must not be stored.
+func TestThrottleIgnoresOversizedNames(t *testing.T) {
+	now := time.Unix(1000, 0)
+	th := NewThrottle(3, time.Minute, func() time.Time { return now })
+	huge := strings.Repeat("x", 1<<20)
+	for i := 0; i < 5; i++ {
+		th.Fail(huge)
+	}
+	if n := len(th.entries); n != 0 {
+		t.Fatalf("throttle stored %d oversized names", n)
+	}
+	if th.Locked(huge) {
+		t.Fatal("an oversized name reports as locked")
+	}
+}
+
+// Flooding the throttle with other names must not release a lock that is in force.
+func TestThrottleFloodKeepsActiveLocks(t *testing.T) {
+	now := time.Unix(1000, 0)
+	th := NewThrottle(3, time.Minute, func() time.Time { return now })
+	for i := 0; i < 3; i++ {
+		th.Fail("victim")
+	}
+	for i := 0; i < 3*maxEntries; i++ {
+		th.Fail(fmt.Sprintf("user-%d", i))
+	}
+	if !th.Locked("victim") {
+		t.Fatal("flooding the throttle released an active lock")
+	}
+	if n := len(th.entries); n > maxEntries {
+		t.Fatalf("throttle tracks %d names, want at most %d", n, maxEntries)
+	}
+}

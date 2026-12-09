@@ -200,3 +200,52 @@ func TestLoginReclaimsSquattedID(t *testing.T) {
 		t.Fatalf("alice lost her device: %s", body)
 	}
 }
+
+// Device registration is unauthenticated, so what it stores must be bounded and every
+// stored ID must be one the admin page can address in a URL.
+func TestDeviceRegistrationIsBounded(t *testing.T) {
+	e := newEnv(t)
+	e.addUser("root", testPassword, true)
+	long := strings.Repeat("h", 100000)
+
+	for _, id := range []string{"..", ".", "a/b", "a b", "<x>", strings.Repeat("9", 33)} {
+		resp, body := e.do("POST", "/api/sysinfo", "", sysinfoBody(id, "u", "pc"))
+		wantError(t, resp, body, 400)
+		resp, body = e.do("POST", "/api/heartbeat", "", map[string]any{"id": id, "uuid": "u"})
+		if resp.StatusCode != 200 {
+			t.Fatalf("heartbeat with id %q: %d %s", id, resp.StatusCode, body)
+		}
+		// A login from such an "ID" still succeeds; it just registers nothing.
+		resp, body = e.do("POST", "/api/login", "", map[string]any{"username": "root", "password": testPassword, "id": id, "uuid": "u"})
+		if resp.StatusCode != 200 {
+			t.Fatalf("login with id %q: %d %s", id, resp.StatusCode, body)
+		}
+	}
+	resp, body := e.do("POST", "/api/sysinfo", "", sysinfoBody("100", long, "pc"))
+	wantError(t, resp, body, 400)
+
+	// Ordinary IDs, numeric or custom, are accepted; oversized details are cut, not stored.
+	big := sysinfoBody("100", "u100", long)
+	big["os"], big["username"], big["cpu"], big["memory"], big["version"], big["extra"] = long, long, long, long, long, long
+	resp, body = e.do("POST", "/api/sysinfo", "", big)
+	if resp.StatusCode != 200 || string(body) != "SYSINFO_UPDATED" {
+		t.Fatalf("sysinfo with long details: %d %s", resp.StatusCode, body)
+	}
+	resp, body = e.do("POST", "/api/sysinfo", "", sysinfoBody("My_PC-01", "u2", "pc"))
+	if resp.StatusCode != 200 {
+		t.Fatalf("custom ID rejected: %d %s", resp.StatusCode, body)
+	}
+
+	admin := e.login("root", testPassword)
+	resp, body = e.do("GET", "/api/admin/devices", admin, nil)
+	devs := list(t, body)
+	if resp.StatusCode != 200 || len(devs) != 2 {
+		t.Fatalf("want exactly the two valid devices, got %d: %.200s", len(devs), body)
+	}
+	if len(body) > 8000 {
+		t.Fatalf("device list is %d bytes for two devices; details were not capped", len(body))
+	}
+	if got := devs[0]["hostname"].(string); len(got) != 256 {
+		t.Fatalf("hostname stored with %d bytes, want it cut to 256", len(got))
+	}
+}
