@@ -25,6 +25,7 @@ header {
 h1 { font-size: 1.25rem; margin: 0; }
 h2 { font-size: 1.1rem; margin: 1.5rem 0 .5rem; }
 h3 { font-size: 1rem; margin: 0; flex-basis: 100%; }
+.hint { margin: 0 0 .5rem; font-size: .9rem; opacity: .75; }
 #message {
   margin: 1rem 0 0;
   padding: .5rem .75rem;
@@ -40,7 +41,7 @@ th, td {
   border-bottom: 1px solid var(--border);
   white-space: nowrap;
 }
-td.wrap { white-space: normal; overflow-wrap: anywhere; min-width: 10rem; }
+td.wrap { white-space: normal; overflow-wrap: anywhere; min-width: 5rem; }
 form { display: flex; flex-direction: column; gap: .6rem; max-width: 22rem; }
 form.inline {
   flex-direction: row;

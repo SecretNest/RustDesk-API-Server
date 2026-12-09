@@ -143,7 +143,29 @@ function deviceRow(d) {
   return tr;
 }
 
+function myDeviceRow(d) {
+  const tr = document.createElement('tr');
+  tr.append(
+    cell(d.id),
+    cell(d.hostname, 'wrap'),
+    cell(d.username, 'wrap'),
+    cell(d.os, 'wrap'),
+    cell(d.version),
+    cell(when(d.last_online_at)),
+    actions(button('Remove', () => {
+      if (confirm('Remove device ' + d.id + ' from your account? It is added again the next time you log in on it.')) {
+        run(() => api('POST', '/api/self/devices/' + encodeURIComponent(d.id) + '/unbind'), 'Device removed from your account.');
+      }
+    })),
+  );
+  return tr;
+}
+
 async function load() {
+  const mine = await api('GET', '/api/self/devices');
+  $('my-devices').replaceChildren(...mine.map(myDeviceRow));
+  $('my-devices-table').hidden = mine.length === 0;
+  $('my-devices-empty').hidden = mine.length !== 0;
   if (!me.is_admin) return;
   const [users, devices] = await Promise.all([api('GET', '/api/admin/users'), api('GET', '/api/admin/devices')]);
   $('users').replaceChildren(...users.map(userRow));

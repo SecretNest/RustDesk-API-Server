@@ -113,7 +113,7 @@ If you drop all capabilities from the container, keep `CHOWN`, `SETUID`, and `SE
 
 ## Administration
 
-The admin page at `/admin` lets administrators add users, set passwords, disable or delete users, and see, unbind, or delete devices. The device table also shows when a login could not claim a device. Every user can log in there to change their own password. Changing a password or disabling a user signs them out everywhere.
+The admin page at `/admin` lets administrators add users, set passwords, disable or delete users, and see, unbind, or delete devices. The device table also shows when a login could not claim a device. Every user can log in there to see the devices on their own account, remove one from the account, and change their own password. Changing a password or disabling a user signs them out everywhere.
 
 ## How devices are listed
 

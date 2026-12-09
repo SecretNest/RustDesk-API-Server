@@ -42,10 +42,20 @@
       </section>
 
       <section id="devices-section" hidden>
-        <h2>Devices</h2>
+        <h2>All devices</h2>
         <div class="scroll"><table>
           <thead><tr><th>ID</th><th>Host name</th><th>OS user</th><th>OS</th><th>Version</th><th>Account</th><th>Last seen</th><th>Notice</th><th>Actions</th></tr></thead>
           <tbody id="devices"></tbody>
+        </table></div>
+      </section>
+
+      <section>
+        <h2>My devices</h2>
+        <p class="hint">Devices where you are logged in to this account. They also appear in the device list of the RustDesk client.</p>
+        <p id="my-devices-empty" hidden>No devices yet. Log in to this account in the RustDesk client on a device to add it.</p>
+        <div class="scroll" id="my-devices-table"><table>
+          <thead><tr><th>ID</th><th>Host name</th><th>OS user</th><th>OS</th><th>Version</th><th>Last seen</th><th>Actions</th></tr></thead>
+          <tbody id="my-devices"></tbody>
         </table></div>
       </section>
 

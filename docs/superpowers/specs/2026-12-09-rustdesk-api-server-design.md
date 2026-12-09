@@ -143,7 +143,7 @@ Online status is queried by the client from hbbs; this server is not involved.
   - Users: list, create, change password, enable/disable, delete (deleting also removes the user's tokens and address book, and unbinds their devices).
   - Devices: list all (including unbound), delete, unbind.
   - An admin cannot disable or delete their own account, so at least one active admin always exists.
-- Any logged-in user can change their own password at `/admin` (`PUT /api/self/password`).
+- Any logged-in user can change their own password at `/admin` (`PUT /api/self/password`), see the devices bound to their own account (`GET /api/self/devices`), and remove one from the account (`POST /api/self/devices/{id}/unbind`; a device that is missing or belongs to someone else gives the same `404`). The device record stays, unbound, and is bound again at the next login on that device.
 - Passwords are 8 to 72 bytes (72 is bcrypt's limit). User names are 1 to 64 characters from `A-Z a-z 0-9 . _ @ -`, unique case-insensitively.
 - The admin page is served with a Content-Security-Policy that forbids inline script, and renders all server data as text: device details come from unauthenticated clients.
 - Initial admin: on first start with no users in the database, one is created from `RDAPI_ADMIN_USERNAME` (default `admin`) and `RDAPI_ADMIN_PASSWORD`; if the password is unset, a random one is generated and printed to the log once.
