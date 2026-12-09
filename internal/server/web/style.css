@@ -1,0 +1,71 @@
+:root {
+  color-scheme: light dark;
+  --border: #8884;
+  --accent: #0b6bcb;
+  --danger: #c0392b;
+}
+* { box-sizing: border-box; }
+/* Display rules below (flex forms, tables) must not override the hidden attribute. */
+[hidden] { display: none !important; }
+body {
+  margin: 0 auto;
+  max-width: 72rem;
+  padding: 1rem;
+  font: 15px/1.5 system-ui, sans-serif;
+}
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: .5rem;
+}
+h1 { font-size: 1.25rem; margin: 0; }
+h2 { font-size: 1.1rem; margin: 1.5rem 0 .5rem; }
+h3 { font-size: 1rem; margin: 0; flex-basis: 100%; }
+#message {
+  margin: 1rem 0 0;
+  padding: .5rem .75rem;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+}
+#message.error { border-color: var(--danger); color: var(--danger); }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; }
+th, td {
+  text-align: left;
+  padding: .35rem .6rem;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+td.wrap { white-space: normal; overflow-wrap: anywhere; min-width: 10rem; }
+form { display: flex; flex-direction: column; gap: .6rem; max-width: 22rem; }
+form.inline {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: end;
+  max-width: none;
+  margin-top: 1rem;
+}
+label { display: flex; flex-direction: column; gap: .2rem; font-size: .9rem; }
+label.check { flex-direction: row; align-items: center; gap: .4rem; }
+input:not([type=checkbox]) {
+  padding: .35rem .5rem;
+  font: inherit;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+button {
+  padding: .35rem .8rem;
+  font: inherit;
+  cursor: pointer;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+}
+button[type=submit] { background: var(--accent); border-color: var(--accent); color: #fff; }
+td button { margin-right: .3rem; padding: .15rem .5rem; }
+button.danger { color: var(--danger); border-color: var(--danger); }

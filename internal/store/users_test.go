@@ -1,0 +1,151 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"testing"
+)
+
+var ctx = context.Background()
+
+func newStore(t *testing.T) *Store {
+	t.Helper()
+	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+func mustUser(t *testing.T, s *Store, name string, admin bool) *User {
+	t.Helper()
+	u, err := s.CreateUser(ctx, name, "hash-"+name, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
+}
+
+func TestReopenKeepsData(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateUser(ctx, "alice", "h", false); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	s, err = Open(path)
+	if err != nil {
+		t.Fatalf("second open: %v", err)
+	}
+	defer s.Close()
+	if _, err := s.UserByName(ctx, "alice"); err != nil {
+		t.Fatalf("user lost after reopen: %v", err)
+	}
+}
+
+func TestCreateUser(t *testing.T) {
+	s := newStore(t)
+	a := mustUser(t, s, "alice", true)
+	b := mustUser(t, s, "bob", false)
+	if !a.IsAdmin || b.IsAdmin {
+		t.Fatalf("admin flags wrong: %v %v", a.IsAdmin, b.IsAdmin)
+	}
+	if a.Status != 1 {
+		t.Fatalf("new user status = %d, want 1", a.Status)
+	}
+	if len(a.ABGuid) != 36 || a.ABGuid == b.ABGuid {
+		t.Fatalf("bad address book guids: %q %q", a.ABGuid, b.ABGuid)
+	}
+	if _, err := s.CreateUser(ctx, "ALICE", "h", false); !errors.Is(err, ErrConflict) {
+		t.Fatalf("duplicate name in another case: err = %v, want ErrConflict", err)
+	}
+	n, err := s.CountUsers(ctx)
+	if err != nil || n != 2 {
+		t.Fatalf("CountUsers = %d, %v", n, err)
+	}
+}
+
+func TestUserLookup(t *testing.T) {
+	s := newStore(t)
+	a := mustUser(t, s, "Alice", false)
+	got, err := s.UserByName(ctx, "alice")
+	if err != nil || got.ID != a.ID || got.Name != "Alice" {
+		t.Fatalf("case-insensitive lookup failed: %+v, %v", got, err)
+	}
+	if _, err := s.UserByName(ctx, "nobody"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+	if _, err := s.UserByID(ctx, 9999); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+	list, err := s.ListUsers(ctx)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("ListUsers = %v, %v", list, err)
+	}
+}
+
+func TestTokenLifecycle(t *testing.T) {
+	s := newStore(t)
+	a := mustUser(t, s, "alice", false)
+	if err := s.InsertToken(ctx, "th1", a.ID, "123", "uuid"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.UserByTokenHash(ctx, "th1")
+	if err != nil || got.ID != a.ID {
+		t.Fatalf("UserByTokenHash = %+v, %v", got, err)
+	}
+	if err := s.DeleteToken(ctx, "th1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UserByTokenHash(ctx, "th1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("after delete: err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestTokensRevoked(t *testing.T) {
+	s := newStore(t)
+	a := mustUser(t, s, "alice", false)
+
+	check := func(label string, revoke func() error) {
+		t.Helper()
+		if err := s.InsertToken(ctx, label, a.ID, "", ""); err != nil {
+			t.Fatal(err)
+		}
+		if err := revoke(); err != nil {
+			t.Fatalf("%s: %v", label, err)
+		}
+		if _, err := s.UserByTokenHash(ctx, label); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("%s: token survived, err = %v", label, err)
+		}
+	}
+	check("password", func() error { return s.SetUserPassword(ctx, a.ID, "new") })
+	check("disable", func() error { return s.SetUserStatus(ctx, a.ID, 0) })
+	check("delete", func() error { return s.DeleteUser(ctx, a.ID) })
+
+	if err := s.SetUserPassword(ctx, a.ID, "x"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("password on deleted user: err = %v, want ErrNotFound", err)
+	}
+	if err := s.DeleteUser(ctx, a.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("second delete: err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestEnableKeepsTokens(t *testing.T) {
+	s := newStore(t)
+	a := mustUser(t, s, "alice", false)
+	if err := s.InsertToken(ctx, "th", a.ID, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetUserStatus(ctx, a.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UserByTokenHash(ctx, "th"); err != nil {
+		t.Fatalf("token revoked by enabling: %v", err)
+	}
+}

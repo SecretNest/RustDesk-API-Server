@@ -1,0 +1,12 @@
+#!/bin/sh
+# Runs the Go toolchain in Docker, so no local Go installation is needed.
+# Usage: scripts/go test ./...
+set -eu
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/rustdesk-api-server-go"
+mkdir -p "$cache"
+exec docker run --rm \
+  -u "$(id -u):$(id -g)" \
+  -e HOME=/tmp -e GOCACHE=/cache/build -e GOMODCACHE=/cache/mod -e GOFLAGS=-buildvcs=false \
+  -v "$cache:/cache" -v "$root:/src" -w /src \
+  golang:1.27 go "$@"

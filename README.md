@@ -1,0 +1,137 @@
+# RustDesk API Server
+
+An unofficial, open-source API server for self-hosted [RustDesk](https://github.com/rustdesk/rustdesk). It lets the stock RustDesk client log in to an account, sync a personal address book, and list all of your own devices — features that otherwise need RustDesk Server Pro.
+
+> This project is not affiliated with, endorsed by, or supported by RustDesk or Purslane Ltd. "RustDesk" is their trademark and is used here only to describe compatibility. If you need the full feature set or commercial support, buy [RustDesk Server Pro](https://rustdesk.com/pricing).
+
+## What it does
+
+- **Account login** with a user name and password.
+- **Personal address book**: devices, tags, aliases, and notes, synced across every client you log in to.
+- **My devices**: every device logged in to your account appears in the client's device list, ready to connect.
+- **Multiple users**, each with a private address book and device list.
+- **A small admin page** for managing users and devices.
+- One Docker image (amd64 and arm64), one SQLite file, no other services.
+
+Not included: OIDC / single sign-on, two-factor login, shared address books, device groups, strategies, audit logs, session recording uploads, and a web client. The client's calls for those features get a harmless empty answer.
+
+Written against the API calls made by RustDesk client 1.5.5. Other versions may call endpoints this server does not know; please open an issue if one misbehaves.
+
+## Quick start
+
+You need a working self-hosted RustDesk server (`hbbs` and `hbbr`) first. This project adds the API server next to it.
+
+```bash
+docker run -d --name rustdesk-api-server \
+  --restart unless-stopped \
+  -p 21114:21114 \
+  -v rustdesk-api-data:/data \
+  -e RDAPI_ADMIN_PASSWORD='choose-a-long-password' \
+  ghcr.io/secretnest/rustdesk-api-server:latest
+```
+
+Or with Docker Compose:
+
+```yaml
+services:
+  rustdesk-api-server:
+    image: ghcr.io/secretnest/rustdesk-api-server:latest
+    restart: unless-stopped
+    ports:
+      - "21114:21114"
+    volumes:
+      - rustdesk-api-data:/data
+    environment:
+      RDAPI_ADMIN_PASSWORD: choose-a-long-password
+
+volumes:
+  rustdesk-api-data:
+```
+
+Then:
+
+1. Open `http://<server>:21114/admin` and log in as `admin` with the password you set. If you did not set one, a random password is printed once in the container log (`docker logs rustdesk-api-server`); change it right after logging in, because logs are often kept and forwarded. Setting `RDAPI_ADMIN_PASSWORD` avoids putting a password in the log at all.
+2. Add a user for each person.
+3. In the RustDesk client, open **Settings → Network → ID/Relay server** and set **API server** to this server's address (see below), then log in from **Settings → Account**.
+
+The image is also published to Alibaba Cloud Container Registry for users in mainland China.
+
+## Pointing the client at the server
+
+- If the API server runs on the same host as `hbbs` and listens on port 21114, you can leave the client's **API server** field empty: the client defaults to `http://<ID server>:21114`.
+- Otherwise enter the full address, for example `https://rustdesk-api.example.com`.
+- The client removes `:21114` from an `https://` address. Behind an HTTPS reverse proxy, serve the API on port 443.
+
+## HTTPS
+
+**This server speaks plain HTTP only.** Passwords and access tokens cross the network in clear text unless you put it behind something that terminates TLS. Do that whenever the server is reachable from outside a network you fully trust.
+
+nginx:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name rustdesk-api.example.com;
+
+    ssl_certificate     /etc/ssl/rustdesk-api.example.com/fullchain.pem;
+    ssl_certificate_key /etc/ssl/rustdesk-api.example.com/privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:21114;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+When a reverse proxy runs on the same host, publish the container port on the loopback interface only: `-p 127.0.0.1:21114:21114`.
+
+Cloudflare Tunnel: add a public hostname to your tunnel with the service set to `http://localhost:21114` (or `http://rustdesk-api-server:21114` when `cloudflared` shares a Docker network with the container).
+
+## Configuration
+
+| Environment variable | Default | Description |
+|---|---|---|
+| `RDAPI_LISTEN` | `:21114` | Address to listen on. |
+| `RDAPI_DATA_DIR` | `/data` | Directory that holds the SQLite database. |
+| `RDAPI_ADMIN_USERNAME` | `admin` | Name of the first administrator. Used only when the database has no users. |
+| `RDAPI_ADMIN_PASSWORD` | random | Password of the first administrator, 8 to 72 bytes. Used only when the database has no users. |
+| `RDAPI_MAX_PEERS_PER_AB` | `0` | Maximum number of devices in one address book. `0` means unlimited. |
+
+## Data and backups
+
+Everything is stored in `/data/rustdesk-api-server.db`. To back up, stop the container first and then copy the volume. Copying the files while the server is running can produce a backup that does not open.
+
+The container runs as a non-root user (UID 65532). A named volume works out of the box. If you bind-mount a host directory instead, make it writable by that user: `chown 65532:65532 /path/on/host`.
+
+## Administration
+
+The admin page at `/admin` lets administrators add users, set passwords, disable or delete users, and see, unbind, or delete devices. Every user can log in there to change their own password. Changing a password or disabling a user signs them out everywhere.
+
+## How devices are listed
+
+Every RustDesk client that has this server as its API server reports its ID and basic system details, without logging in. A device is attached to an account when someone logs in to that account on it, and from then on it appears in that account's device list. Devices nobody has logged in on are visible only to administrators.
+
+A device record follows the installation that registered its ID. If a machine keeps its RustDesk ID across an operating system reinstall, log in to the same account on it again and the record follows the new installation. If the ID is attached to a different account, an administrator has to unbind or delete the device on the admin page first.
+
+## Security notes
+
+- Use HTTPS in front of the server (see above).
+- The lock is per user name, so anyone who can reach the server can keep a known name locked out by failing logins on purpose. Give the first administrator a name that is not `admin` (`RDAPI_ADMIN_USERNAME`) if the server is reachable by people you do not trust.
+- Five failed logins in a row lock a user name for five minutes. Wrong guesses at the current password on the change-password form count toward the same limit.
+- Access tokens do not expire on their own. They are revoked on logout, on password change, and when the user is disabled or deleted.
+- Device registration is unauthenticated by design of the RustDesk protocol. Anyone who can reach the server can create device records, including for an ID that is not theirs, but cannot attach one to an account without that account's password. Logging in on the real device reclaims its ID from such a record. Device IDs are limited to 32 letters, digits, `_`, and `-`, and reported details are cut to 256 bytes each; the number of records is not limited. Unclaimed records are visible only to administrators, who can delete them.
+
+## Building from source
+
+Docker is the only requirement; `scripts/go` runs the Go toolchain in a container.
+
+```bash
+scripts/go test ./...
+docker build --target runtime -t rustdesk-api-server:dev .
+```
+
+## License
+
+[MIT](LICENSE). This is an independent implementation written against the behavior of the open-source RustDesk client; it contains no RustDesk code.
